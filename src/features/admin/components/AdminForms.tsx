@@ -1,6 +1,6 @@
 'use client';
 
-import { getDatesInRange } from '@/features/admin/utils/dateRange';
+import { dateRangeProblem, getDatesInRange } from '@/features/admin/utils/dateRange';
 import React, { useState, useEffect } from 'react';
 import { useAdminStore } from '@/features/admin/store/adminStore';
 import { useToast } from '@/features/shared/context/ToastContext';
@@ -100,8 +100,14 @@ export default function AdminForms({
 
   const handleCreateMovie = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!movieTitle) {
+    if (!movieTitle.trim()) {
       showToast('Movie title is required.', 'error');
+      return;
+    }
+    // A blank or zero length must not quietly become two hours: show clashes are worked out from it
+    const duration = Number(movieDuration);
+    if (!Number.isInteger(duration) || duration < 1 || duration > 600) {
+      showToast('Enter the film’s length in minutes, from 1 to 600.', 'error');
       return;
     }
     setMovieSubmitting(true);
@@ -115,7 +121,7 @@ export default function AdminForms({
           synopsis: movieSynopsis,
           genre: movieGenre,
           language: movieLanguage,
-          duration_minutes: Number(movieDuration) || 120,
+          duration_minutes: duration,
           certification: movieCertification,
           poster_url: moviePoster,
           trailer_url: movieTrailer,
@@ -125,7 +131,7 @@ export default function AdminForms({
       const resData = await res.json();
       if (!res.ok) throw new Error(resData.error || 'Failed to save movie.');
 
-      showToast(editingMovieId ? `Saved changes to "${movieTitle}".` : `Successfully listed movie "${movieTitle}"!`, 'success');
+      showToast(editingMovieId ? `Saved changes to "${movieTitle}".` : `"${movieTitle}" is on the site.`, 'success');
       resetMovieForm();
       queryClient.invalidateQueries({ queryKey: ['adminDashboard'] });
       if (onCloseForm) onCloseForm();
@@ -151,11 +157,12 @@ export default function AdminForms({
       }
       datesToSchedule = [scheduleDate];
     } else {
-      if (!startDate) {
-        showToast('Please select a start date.', 'error');
+      const problem = dateRangeProblem(startDate, endDate);
+      if (problem) {
+        showToast(problem, 'error');
         return;
       }
-      datesToSchedule = getDatesInRange(startDate, endDate || startDate);
+      datesToSchedule = getDatesInRange(startDate, endDate);
     }
 
     if (selectedTimes.length === 0) {
@@ -214,7 +221,7 @@ export default function AdminForms({
       showToast('Please fill in Full Name, Email, and Password.', 'error');
       return;
     }
-    if (memberPassword.length < 10) {
+    if (memberPassword.trim().length < 10) {
       showToast('Staff passwords must be at least 10 characters long.', 'error');
       return;
     }
@@ -233,7 +240,12 @@ export default function AdminForms({
       const resData = await res.json();
       if (!res.ok) throw new Error(resData.error || 'Failed to onboard member.');
 
-      showToast(`Successfully onboarded counter staff: "${memberFullName}"!`, 'success');
+      showToast(
+        resData.alreadyHadAccount
+          ? `${resData.member?.full_name || memberEmail} already had an account and is now counter staff. They sign in with their own password, not the one you typed.`
+          : `"${memberFullName}" is now counter staff.`,
+        resData.alreadyHadAccount ? 'info' : 'success',
+      );
       setMemberFullName('');
       setMemberEmail('');
       setMemberPhone('');
@@ -247,8 +259,9 @@ export default function AdminForms({
     }
   };
 
+  const rangeProblem = isMultiDate && startDate && endDate ? dateRangeProblem(startDate, endDate) : null;
   const targetDatesCount = isMultiDate 
-    ? (startDate ? getDatesInRange(startDate, endDate || startDate).length : 0)
+    ? getDatesInRange(startDate, endDate).length
     : (scheduleDate ? 1 : 0);
   const targetTimesCount = selectedTimes.length;
   const totalShowsToSchedule = targetDatesCount * targetTimesCount;
@@ -260,7 +273,7 @@ export default function AdminForms({
       
       {/* 🎬 ADD MOVIE FORM (MOVIES TAB) */}
       {activeTab === 'movies' && (
-        <div className="card" style={{ backgroundColor: 'var(--bg-card)', border: '1px solid var(--highlight-gold)', padding: '28px' }}>
+        <div className="card" style={{ backgroundColor: 'var(--bg-card)', border: '1px solid var(--highlight-gold)', padding: 'clamp(16px, 4vw, 28px)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '22px' }}>
             <h3 style={{ fontSize: '1.2rem', fontWeight: 700, margin: 0, fontFamily: 'var(--font-family-heading)', color: 'var(--highlight-gold)', display: 'flex', alignItems: 'center', gap: '8px' }}>
               🎬 {editingMovieId ? `Edit ${movieTitle || 'Movie'}` : 'Add New Movie to Catalog'}
@@ -284,8 +297,9 @@ export default function AdminForms({
 
           <form onSubmit={handleCreateMovie} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Movie Title *</label>
+              <label htmlFor="admin-movie-title" style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Movie Title *</label>
               <input
+                id="admin-movie-title"
                 type="text"
                 required
                 placeholder="e.g. Gladiator II"
@@ -297,15 +311,15 @@ export default function AdminForms({
                   borderRadius: '8px',
                   padding: '10px 14px',
                   fontSize: '0.9rem',
-                  color: '#FFFFFF',
-                  outline: 'none'
+                  color: '#FFFFFF'
                 }}
               />
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Synopsis</label>
+              <label htmlFor="admin-synopsis" style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Synopsis</label>
               <textarea
+                id="admin-synopsis"
                 rows={2}
                 placeholder="Brief description of the movie..."
                 value={movieSynopsis}
@@ -317,17 +331,17 @@ export default function AdminForms({
                   padding: '10px 14px',
                   fontSize: '0.9rem',
                   color: '#FFFFFF',
-                  outline: 'none',
                   resize: 'vertical',
                   fontFamily: 'inherit'
                 }}
               />
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(220px, 100%), 1fr))', gap: '12px' }}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Genre</label>
+                <label htmlFor="admin-genre" style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Genre</label>
                 <input
+                  id="admin-genre"
                   type="text"
                   placeholder="Action, Sci-Fi"
                   value={movieGenre}
@@ -338,14 +352,14 @@ export default function AdminForms({
                     borderRadius: '8px',
                     padding: '10px 14px',
                     fontSize: '0.9rem',
-                    color: '#FFFFFF',
-                    outline: 'none'
+                    color: '#FFFFFF'
                   }}
                 />
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Language</label>
+                <label htmlFor="admin-language" style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Language</label>
                 <input
+                  id="admin-language"
                   type="text"
                   placeholder="Hindi"
                   value={movieLanguage}
@@ -356,19 +370,21 @@ export default function AdminForms({
                     borderRadius: '8px',
                     padding: '10px 14px',
                     fontSize: '0.9rem',
-                    color: '#FFFFFF',
-                    outline: 'none'
+                    color: '#FFFFFF'
                   }}
                 />
               </div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(220px, 100%), 1fr))', gap: '12px' }}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Duration (mins)</label>
+                <label htmlFor="admin-duration-mins" style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Duration (mins)</label>
                 <input
+                  id="admin-duration-mins"
                   type="number"
                   placeholder="120"
+                  min={1}
+                  max={600}
                   value={movieDuration}
                   onChange={(e) => setMovieField('movieDuration', e.target.value)}
                   style={{
@@ -377,14 +393,14 @@ export default function AdminForms({
                     borderRadius: '8px',
                     padding: '10px 14px',
                     fontSize: '0.9rem',
-                    color: '#FFFFFF',
-                    outline: 'none'
+                    color: '#FFFFFF'
                   }}
                 />
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Certification</label>
+                <label htmlFor="admin-certification" style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Certification</label>
                 <select
+                  id="admin-certification"
                   value={movieCertification}
                   onChange={(e) => setMovieField('movieCertification', e.target.value)}
                   style={{
@@ -393,8 +409,7 @@ export default function AdminForms({
                     borderRadius: '8px',
                     padding: '10px 14px',
                     fontSize: '0.9rem',
-                    color: '#FFFFFF',
-                    outline: 'none'
+                    color: '#FFFFFF'
                   }}
                 >
                   <option value="U">U (Family)</option>
@@ -404,10 +419,11 @@ export default function AdminForms({
               </div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(220px, 100%), 1fr))', gap: '12px' }}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Poster URL</label>
+                <label htmlFor="admin-poster-url" style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Poster URL</label>
                 <input
+                  id="admin-poster-url"
                   type="url"
                   placeholder="https://upload.wikimedia.org/wikipedia/en/..."
                   value={moviePoster}
@@ -418,14 +434,14 @@ export default function AdminForms({
                     borderRadius: '8px',
                     padding: '10px 14px',
                     fontSize: '0.9rem',
-                    color: '#FFFFFF',
-                    outline: 'none'
+                    color: '#FFFFFF'
                   }}
                 />
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Trailer Embed URL</label>
+                <label htmlFor="admin-trailer-embed-url" style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Trailer Embed URL</label>
                 <input
+                  id="admin-trailer-embed-url"
                   type="url"
                   placeholder="https://www.youtube.com/embed/..."
                   value={movieTrailer}
@@ -436,8 +452,7 @@ export default function AdminForms({
                     borderRadius: '8px',
                     padding: '10px 14px',
                     fontSize: '0.9rem',
-                    color: '#FFFFFF',
-                    outline: 'none'
+                    color: '#FFFFFF'
                   }}
                 />
               </div>
@@ -486,7 +501,7 @@ export default function AdminForms({
 
       {/* ⏰ SCHEDULE SHOWTIMES FORM (SHOWTIMES TAB) */}
       {activeTab === 'showtimes' && (
-        <div className="card" style={{ backgroundColor: 'var(--bg-card)', border: '1px solid #F59E0B', padding: '28px' }}>
+        <div className="card" style={{ backgroundColor: 'var(--bg-card)', border: '1px solid #F59E0B', padding: 'clamp(16px, 4vw, 28px)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '22px' }}>
             <h3 style={{ fontSize: '1.2rem', fontWeight: 700, margin: 0, fontFamily: 'var(--font-family-heading)', color: '#F59E0B', display: 'flex', alignItems: 'center', gap: '8px' }}>
               ⏰ Bulk Schedule Showtimes
@@ -509,10 +524,11 @@ export default function AdminForms({
           </div>
 
           <form onSubmit={handleCreateShow} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(220px, 100%), 1fr))', gap: '12px' }}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Select Movie *</label>
+                <label htmlFor="admin-select-movie" style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Select Movie *</label>
                 <select
+                  id="admin-select-movie"
                   required
                   value={scheduleMovieId}
                   onChange={(e) => setScheduleField('scheduleMovieId', e.target.value)}
@@ -522,8 +538,7 @@ export default function AdminForms({
                     borderRadius: '8px',
                     padding: '10px 14px',
                     fontSize: '0.9rem',
-                    color: '#FFFFFF',
-                    outline: 'none'
+                    color: '#FFFFFF'
                   }}
                 >
                   <option value="">-- Choose Movie --</option>
@@ -534,8 +549,9 @@ export default function AdminForms({
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Select Screen *</label>
+                <label htmlFor="admin-select-screen" style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Select Screen *</label>
                 <select
+                  id="admin-select-screen"
                   required
                   value={scheduleScreenId}
                   onChange={(e) => setScheduleField('scheduleScreenId', e.target.value)}
@@ -545,8 +561,7 @@ export default function AdminForms({
                     borderRadius: '8px',
                     padding: '10px 14px',
                     fontSize: '0.9rem',
-                    color: '#FFFFFF',
-                    outline: 'none'
+                    color: '#FFFFFF'
                   }}
                 >
                   <option value="">-- Choose Screen --</option>
@@ -561,6 +576,7 @@ export default function AdminForms({
               <button
                 type="button"
                 onClick={() => setIsMultiDate(false)}
+                aria-pressed={!isMultiDate}
                 style={{
                   flex: 1,
                   padding: '8px 12px',
@@ -579,6 +595,7 @@ export default function AdminForms({
               <button
                 type="button"
                 onClick={() => setIsMultiDate(true)}
+                aria-pressed={isMultiDate}
                 style={{
                   flex: 1,
                   padding: '8px 12px',
@@ -598,8 +615,9 @@ export default function AdminForms({
 
             {!isMultiDate ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Show Date *</label>
+                <label htmlFor="admin-show-date" style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Show Date *</label>
                 <input
+                  id="admin-show-date"
                   type="date"
                   required={!isMultiDate}
                   value={scheduleDate}
@@ -610,16 +628,16 @@ export default function AdminForms({
                     borderRadius: '8px',
                     padding: '9px 12px',
                     fontSize: '0.9rem',
-                    color: '#FFFFFF',
-                    outline: 'none'
+                    color: '#FFFFFF'
                   }}
                 />
               </div>
             ) : (
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(220px, 100%), 1fr))', gap: '12px' }}>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                  <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Start Date *</label>
+                  <label htmlFor="admin-start-date" style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Start Date *</label>
                   <input
+                    id="admin-start-date"
                     type="date"
                     required={isMultiDate}
                     value={startDate}
@@ -630,14 +648,14 @@ export default function AdminForms({
                       borderRadius: '8px',
                       padding: '9px 12px',
                       fontSize: '0.9rem',
-                      color: '#FFFFFF',
-                      outline: 'none'
+                      color: '#FFFFFF'
                     }}
                   />
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                  <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}>End Date *</label>
+                  <label htmlFor="admin-end-date" style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}>End Date *</label>
                   <input
+                    id="admin-end-date"
                     type="date"
                     required={isMultiDate}
                     value={endDate}
@@ -648,8 +666,7 @@ export default function AdminForms({
                       borderRadius: '8px',
                       padding: '9px 12px',
                       fontSize: '0.9rem',
-                      color: '#FFFFFF',
-                      outline: 'none'
+                      color: '#FFFFFF'
                     }}
                   />
                 </div>
@@ -657,11 +674,11 @@ export default function AdminForms({
             )}
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '4px' }}>
-              <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+              <span id="admin-slots-label" style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
                 ⏰ Select Showtime Slots for Each Day *
-              </label>
+              </span>
 
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+              <div role="group" aria-labelledby="admin-slots-label" style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
                 {PRESET_TIMES.map((preset) => {
                   const isActive = selectedTimes.includes(preset.value);
                   return (
@@ -669,6 +686,7 @@ export default function AdminForms({
                       key={preset.value}
                       type="button"
                       onClick={() => toggleTimeSlot(preset.value)}
+                      aria-pressed={isActive}
                       style={{
                         padding: '6px 12px',
                         fontSize: '0.8rem',
@@ -690,6 +708,7 @@ export default function AdminForms({
               <div style={{ display: 'flex', gap: '8px', marginTop: '4px' }}>
                 <input
                   type="time"
+                  aria-label="Another start time"
                   value={customTime}
                   onChange={(e) => setCustomTime(e.target.value)}
                   style={{
@@ -698,8 +717,7 @@ export default function AdminForms({
                     borderRadius: '6px',
                     padding: '6px 10px',
                     fontSize: '0.85rem',
-                    color: '#FFFFFF',
-                    outline: 'none'
+                    color: '#FFFFFF'
                   }}
                 />
                 <button
@@ -744,7 +762,10 @@ export default function AdminForms({
                       <button
                         type="button"
                         onClick={() => toggleTimeSlot(t)}
+                        aria-label={`Remove ${formatTime12h(t)}`}
                         style={{
+                          minWidth: '28px',
+                          minHeight: '28px',
                           background: 'none',
                           border: 'none',
                           color: '#10B981',
@@ -762,10 +783,11 @@ export default function AdminForms({
               )}
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginTop: '4px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(220px, 100%), 1fr))', gap: '12px', marginTop: '4px' }}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <label style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>Classic Price (₹)</label>
+                <label htmlFor="admin-classic-price" style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>Classic Price (₹)</label>
                 <input
+                  id="admin-classic-price"
                   type="number"
                   required
                   value={priceClassic}
@@ -776,14 +798,14 @@ export default function AdminForms({
                     borderRadius: '8px',
                     padding: '10px',
                     fontSize: '0.9rem',
-                    color: '#FFFFFF',
-                    outline: 'none'
+                    color: '#FFFFFF'
                   }}
                 />
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <label style={{ fontSize: '0.78rem', color: 'var(--gold-500)' }}>Premium Price (₹)</label>
+                <label htmlFor="admin-premium-price" style={{ fontSize: '0.78rem', color: 'var(--gold-500)' }}>Premium Price (₹)</label>
                 <input
+                  id="admin-premium-price"
                   type="number"
                   required
                   value={pricePremium}
@@ -794,12 +816,15 @@ export default function AdminForms({
                     borderRadius: '8px',
                     padding: '10px',
                     fontSize: '0.9rem',
-                    color: 'var(--gold-500)',
-                    outline: 'none'
+                    color: 'var(--gold-500)'
                   }}
                 />
               </div>
             </div>
+
+            {rangeProblem && (
+              <p role="alert" style={{ color: 'var(--danger)', fontSize: '0.85rem', margin: 0 }}>{rangeProblem}</p>
+            )}
 
             {totalShowsToSchedule > 0 && (
               <div style={{
@@ -846,7 +871,7 @@ export default function AdminForms({
 
       {/* 👤 ONBOARD MEMBER FORM (STAFF TAB) */}
       {activeTab === 'staff' && (
-        <div className="card" style={{ backgroundColor: 'var(--bg-card)', border: '1px solid #10B981', padding: '28px' }}>
+        <div className="card" style={{ backgroundColor: 'var(--bg-card)', border: '1px solid #10B981', padding: 'clamp(16px, 4vw, 28px)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
             <h3 style={{ fontSize: '1.2rem', fontWeight: 700, margin: 0, fontFamily: 'var(--font-family-heading)', color: '#10B981', display: 'flex', alignItems: 'center', gap: '8px' }}>
               👤 Onboard Ticket Counter Member
@@ -872,10 +897,11 @@ export default function AdminForms({
           </p>
 
           <form onSubmit={handleOnboardMember} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(220px, 100%), 1fr))', gap: '12px' }}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Full Name *</label>
+                <label htmlFor="admin-full-name" style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Full Name *</label>
                 <input
+                  id="admin-full-name"
                   type="text"
                   required
                   placeholder="e.g. Ramesh Kumar"
@@ -887,14 +913,14 @@ export default function AdminForms({
                     borderRadius: '8px',
                     padding: '10px 14px',
                     fontSize: '0.9rem',
-                    color: '#FFFFFF',
-                    outline: 'none'
+                    color: '#FFFFFF'
                   }}
                 />
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Email Address *</label>
+                <label htmlFor="admin-email-address" style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Email Address *</label>
                 <input
+                  id="admin-email-address"
                   type="email"
                   required
                   placeholder="e.g. ramesh.counter@dhrub.com"
@@ -906,17 +932,17 @@ export default function AdminForms({
                     borderRadius: '8px',
                     padding: '10px 14px',
                     fontSize: '0.9rem',
-                    color: '#FFFFFF',
-                    outline: 'none'
+                    color: '#FFFFFF'
                   }}
                 />
               </div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(220px, 100%), 1fr))', gap: '12px' }}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Phone Number</label>
+                <label htmlFor="admin-phone-number" style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Phone Number</label>
                 <input
+                  id="admin-phone-number"
                   type="tel"
                   placeholder="+91 98765 43210"
                   value={memberPhone}
@@ -927,14 +953,14 @@ export default function AdminForms({
                     borderRadius: '8px',
                     padding: '10px 14px',
                     fontSize: '0.9rem',
-                    color: '#FFFFFF',
-                    outline: 'none'
+                    color: '#FFFFFF'
                   }}
                 />
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Assign Password *</label>
+                <label htmlFor="admin-assign-password" style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Assign Password *</label>
                 <input
+                  id="admin-assign-password"
                   type="password"
                   required
                   minLength={10}
@@ -947,8 +973,7 @@ export default function AdminForms({
                     borderRadius: '8px',
                     padding: '10px 14px',
                     fontSize: '0.9rem',
-                    color: '#FFFFFF',
-                    outline: 'none'
+                    color: '#FFFFFF'
                   }}
                 />
               </div>

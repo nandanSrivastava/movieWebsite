@@ -26,7 +26,7 @@ export function canViewBooking(booking: Booking, accessKey: string | null | unde
 const INTERNAL_FIELDS = [
   'hold_owner', 'client_idempotency_key', 'access_key', 'booked_by', 'checked_in_by', 'refund_attempts', 'refund_locked_until',
   'ticket_email_attempts', 'ticket_email_locked_until', 'customer_phone_digits', 'customer_phone_last10',
-  'superseded_at', 'reconciled_at', 'refund_email_sent_at',
+  'superseded_at', 'reconciled_at', 'refund_email_sent_at', 'cash_repaid_by',
 ] as const;
 
 /**

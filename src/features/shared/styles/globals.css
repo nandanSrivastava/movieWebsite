@@ -55,9 +55,11 @@ h1, h2, h3, h4, h5, h6 {
   color: var(--text-primary);
   line-height: 1.15;
   text-wrap: balance;
+  overflow-wrap: anywhere;
 }
 
-p { text-wrap: pretty; }
+/* One very long word must not push the page sideways */
+p { text-wrap: pretty; overflow-wrap: anywhere; }
 
 a {
   color: inherit;

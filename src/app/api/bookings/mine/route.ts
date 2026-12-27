@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { getRequestUser, readGuestId } from '@/lib/requestAuth';
-import { seatLabel } from '@/features/shared/utils/format';
+import { seatList } from '@/features/shared/utils/format';
 
 const MAX_TICKETS = 10;
 
@@ -24,7 +24,7 @@ export async function GET(req: NextRequest) {
       movieTitle: b.show?.movie?.title ?? 'Movie',
       showDate: b.show?.show_date,
       showTime: b.show?.show_time,
-      seats: b.booking_seats?.map(bs => seatLabel(bs.seat_layout?.row_label, bs.seat_layout?.seat_number)).join(', ') ?? '',
+      seats: seatList(b.booking_seats),
     }));
     return NextResponse.json({ tickets }, { headers: { 'Cache-Control': 'private, no-store' } });
   } catch (err) {

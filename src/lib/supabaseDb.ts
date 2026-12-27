@@ -13,7 +13,7 @@ const BOOKING_FULL_SELECT =
 // Gate list and owner's report: only what those screens print. A movie's synopsis
 // and poster don't belong in a list of 200 bookings.
 const BOOKING_LIST_SELECT =
-  'id, show_id, customer_name, customer_phone, customer_email, total_amount, payment_status, booking_channel, qr_code_token, checked_in_at, admitted_seats, paid_at, created_at, refund_reason, show:shows(show_date, show_time, cancelled_at, movie:movies(title)), booking_seats(seat_layout_id, price, seat_layout:seat_layout(row_label, seat_number, category))';
+  'id, show_id, customer_name, customer_phone, customer_email, total_amount, payment_status, booking_channel, qr_code_token, checked_in_at, admitted_seats, paid_at, created_at, refund_reason, cash_repaid_at, show:shows(show_date, show_time, cancelled_at, movie:movies(title)), booking_seats(seat_layout_id, price, seat_layout:seat_layout(row_label, seat_number, category))';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -691,14 +691,20 @@ export class SupabaseDatabaseClient implements DatabaseClient {
   }
 
   public async getSalesSummary(): Promise<SalesSummary> {
-    const { data, error } = await this.supabase.rpc('admin_sales_summary').single();
+    const [{ data, error }, owed] = await Promise.all([
+      this.supabase.rpc('admin_sales_summary').single(),
+      this.supabase.from('bookings').select('id', { count: 'exact', head: true })
+        .eq('refund_reason', 'show_cancelled_cash').is('cash_repaid_at', null),
+    ]);
     if (error) throw error;
+    if (owed.error) throw owed.error;
     const row = data as any;
     return {
       paidRevenue: Number(row.paid_revenue),
       paidBookings: Number(row.paid_bookings),
       ticketsSold: Number(row.tickets_sold),
       refundsPending: Number(row.refunds_pending),
+      cashOwed: owed.count ?? 0,
     };
   }
 
@@ -713,11 +719,11 @@ export class SupabaseDatabaseClient implements DatabaseClient {
     return data;
   }
 
-  public async searchPaidBookings(query: { phoneDigits: string } | { name: string }, limit: number): Promise<Booking[]> {
+  public async searchCounterBookings(query: { phoneDigits: string } | { name: string }, limit: number): Promise<Booking[]> {
     let request = this.supabase
       .from('bookings')
       .select(BOOKING_FULL_SELECT)
-      .eq('payment_status', 'paid');
+      .or('payment_status.eq.paid,refund_reason.eq.show_cancelled_cash');
 
     request = 'phoneDigits' in query
       ? request.like('customer_phone_digits', `%${escapeLike(query.phoneDigits)}%`)
@@ -726,6 +732,32 @@ export class SupabaseDatabaseClient implements DatabaseClient {
     const { data, error } = await request.order('created_at', { ascending: false }).limit(limit);
     if (error) throw error;
     return data;
+  }
+
+  public async getCashOwed(limit: number): Promise<Booking[]> {
+    const { data, error } = await this.supabase
+      .from('bookings')
+      .select(BOOKING_LIST_SELECT)
+      .eq('refund_reason', 'show_cancelled_cash')
+      .is('cash_repaid_at', null)
+      .order('created_at', { ascending: false })
+      .limit(limit);
+    if (error) throw error;
+    return data as unknown as Booking[];
+  }
+
+  public async markCashRepaid(bookingId: string, staffId: string | null): Promise<boolean> {
+    if (!UUID_RE.test(bookingId)) return false;
+    // One conditional update, so two counters can't both hand the money over
+    const { data, error } = await this.supabase
+      .from('bookings')
+      .update({ cash_repaid_at: new Date().toISOString(), cash_repaid_by: staffId })
+      .eq('id', bookingId)
+      .eq('refund_reason', 'show_cancelled_cash')
+      .is('cash_repaid_at', null)
+      .select('id');
+    if (error) throw error;
+    return data.length === 1;
   }
 
   public async getPaidBookingsForShowDate(showDate: string, limit: number): Promise<Booking[]> {

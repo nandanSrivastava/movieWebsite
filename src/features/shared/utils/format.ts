@@ -79,6 +79,17 @@ export function seatLabel(rowLabel?: string | null, seatNumber?: number | null):
   return `${rowLabel ?? ''}-${seatNumber ?? ''}`;
 }
 
+type BookedSeat = { seat_layout?: { row_label?: string | null; seat_number?: number | null } | null };
+
+/** "A-1, A-2, B-10": in hall order, whatever order the database returned them in. */
+export function seatList(seats: BookedSeat[] | null | undefined): string {
+  return [...(seats ?? [])]
+    .sort((a, b) => (a.seat_layout?.row_label ?? '').localeCompare(b.seat_layout?.row_label ?? '')
+      || (a.seat_layout?.seat_number ?? 0) - (b.seat_layout?.seat_number ?? 0))
+    .map(s => seatLabel(s.seat_layout?.row_label, s.seat_layout?.seat_number))
+    .join(', ');
+}
+
 // Older rows used price_economy / price_normal for the classic price
 type PricedShow = {
   price_classic?: number | null;

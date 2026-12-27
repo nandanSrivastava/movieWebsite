@@ -5,10 +5,11 @@ import { z } from 'zod';
 
 // Staff accounts can sell tickets and see bookings: require a real password
 const memberSchema = z.object({
-  full_name: z.string({ error: 'Full Name, Email, and Password are required.' }).trim().min(1, 'Full Name, Email, and Password are required.').max(100),
-  email: z.string({ error: 'Full Name, Email, and Password are required.' }).trim().email('Enter a valid email address.').max(255),
-  phone: z.string().trim().max(20).regex(/^[+\d\s()-]*$/, 'Enter a valid phone number.').optional(),
-  password: z.string({ error: 'Full Name, Email, and Password are required.' }).min(10, 'Staff passwords must be at least 10 characters long.').max(72),
+  full_name: z.string({ error: 'Full Name, Email, and Password are required.' }).trim().min(1, 'Full Name, Email, and Password are required.').max(100, 'That name is too long. Use at most 100 characters.'),
+  email: z.string({ error: 'Full Name, Email, and Password are required.' }).trim().email('Enter a valid email address.').max(255, 'That email address is too long.'),
+  phone: z.string().trim().max(20, 'That phone number is too long.').regex(/^[+\d\s()-]*$/, 'Enter a valid phone number.').optional(),
+  password: z.string({ error: 'Full Name, Email, and Password are required.' }).min(10, 'Staff passwords must be at least 10 characters long.').max(72, 'Use a password of at most 72 characters.')
+    .refine(v => v.trim().length >= 10, 'Staff passwords must be at least 10 characters long, not counting spaces at the ends.'),
 });
 import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js';
 
@@ -142,6 +143,7 @@ export async function POST(req: NextRequest) {
       (!!process.env.SUPABASE_SERVICE_ROLE_KEY || !!process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY);
 
     let newMember;
+    let alreadyHadAccount = false;
     const cleanEmail = email.trim().toLowerCase();
     const cleanName = full_name.trim();
     const cleanPhone = phone?.trim() || '';
@@ -155,7 +157,6 @@ export async function POST(req: NextRequest) {
       if (!supabaseAdmin) return misconfiguredResponse();
 
       let createdUserId: string | null = null;
-      let alreadyHadAccount = false;
 
       // 1. Create or find auth user in Supabase
       const { data: authUser, error: authErr } = await supabaseAdmin.auth.admin.createUser({
@@ -249,14 +250,14 @@ export async function POST(req: NextRequest) {
       'MEMBER_ONBOARDED',
       {
         member_email: cleanEmail,
-        member_name: cleanName,
+        member_name: newMember?.full_name || cleanName,
         role: 'member',
         onboarded_by: userId || 'admin'
       },
       req.headers.get('x-forwarded-for') || '127.0.0.1'
     );
 
-    return NextResponse.json({ success: true, member: newMember });
+    return NextResponse.json({ success: true, member: newMember, alreadyHadAccount });
   } catch (err: any) {
     console.error('Member onboarding error:', err);
     return NextResponse.json({ error: 'Failed to onboard member. Please try again.' }, { status: 500 });

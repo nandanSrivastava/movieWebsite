@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, Suspense } from 'react';
+import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { AlertCircle } from 'lucide-react';
 import { useCineBookAuth } from '@/features/auth/context/AuthContext';
@@ -29,7 +29,7 @@ function ResetPasswordForm() {
       <StatusMessage
         tone="urgent"
         title="This reset link has expired"
-        body="This password reset link is invalid or has already been used. Request a new one from the sign-in page, and open it in this same browser."
+        body="This password reset link is invalid or has already been used. Request a new one from the sign-in page."
         actions={[{ href: '/login', label: 'Back to sign in', primary: true }]}
       />
     );
@@ -39,7 +39,7 @@ function ResetPasswordForm() {
     e.preventDefault();
     setError(null);
 
-    if (password.length < 8) {
+    if (password.trim().length < 8) {
       setError('Password must be at least 8 characters.');
       return;
     }
@@ -108,14 +108,8 @@ export default function ResetPasswordPage() {
   return (
     <>
       <Header />
-      <Suspense fallback={
-        <main className="container" style={{ minHeight: '60vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <span className="spinner" aria-hidden />
-          <span className="sr-only" role="status">Loading</span>
-        </main>
-      }>
-        <ResetPasswordForm />
-      </Suspense>
+      {/* No Suspense around this: it would load after the sign-in check, and no longer match the server's page */}
+      <ResetPasswordForm />
     </>
   );
 }

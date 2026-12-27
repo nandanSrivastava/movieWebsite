@@ -4,6 +4,7 @@ import { db } from '@/lib/db';
 import { getStaffUser } from '@/lib/requestAuth';
 import { checkInWindow } from '@/lib/istDate';
 import { ticketView } from '@/lib/bookingAccess';
+import { noEntryText } from '@/features/shared/utils/gateMessages';
 
 const checkInSchema = z.object({
   bookingId: z.string().min(1).max(100),
@@ -29,7 +30,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (booking.payment_status !== 'paid') {
-      return NextResponse.json({ error: `Ticket payment is pending or incomplete. Current Status: ${booking.payment_status}` }, { status: 400 });
+      return NextResponse.json({ error: noEntryText(booking.payment_status) }, { status: 400 });
     }
 
     // Entry opens 3h before the show and closes 4h after it starts, so shows

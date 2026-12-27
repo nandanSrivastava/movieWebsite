@@ -1,10 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { getRequestUser } from '@/lib/requestAuth';
-import { istDateString } from '@/lib/istDate';
+import { isIsoDate, istDateString } from '@/lib/istDate';
 import { summarizeBookings } from '@/features/admin/utils/bookingTotals';
-
-const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** The owner's day-end view: every paid or refunded booking for one show date, with totals. */
 export async function GET(req: NextRequest) {
@@ -15,7 +13,7 @@ export async function GET(req: NextRequest) {
     }
 
     const requested = req.nextUrl.searchParams.get('date');
-    if (requested && !ISO_DATE_RE.test(requested)) {
+    if (requested && !isIsoDate(requested)) {
       return NextResponse.json({ error: 'Dates must look like 2026-11-05' }, { status: 400 });
     }
     const date = requested || istDateString();

@@ -4,7 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { useToast } from '@/features/shared/context/ToastContext';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAdminStore } from '@/features/admin/store/adminStore';
-import { hasShowStarted } from '@/features/shared/utils/format';
+import { formatShowDate, formatShowTime, hasShowStarted } from '@/features/shared/utils/format';
 import { isMockMode } from '@/lib/config';
 import { supabase } from '@/lib/supabaseClient';
 
@@ -89,6 +89,14 @@ const formatEventBadge = (action: string) => {
       return { label: '👤 Staff Removed', bg: 'rgba(239, 68, 68, 0.15)', color: '#EF4444' };
     case 'PAYMENT_CONFIRMED':
       return { label: '✅ Ticket Paid', bg: 'rgba(16, 185, 129, 0.15)', color: '#10B981' };
+    case 'SHOW_CANCELLED':
+      return { label: '🚫 Show Cancelled', bg: 'rgba(239, 68, 68, 0.15)', color: '#F87171' };
+    case 'CASH_REPAID':
+      return { label: '💵 Cash Given Back', bg: 'rgba(212, 175, 55, 0.15)', color: '#E5C158' };
+    case 'TICKET_CHECKED_IN':
+      return { label: '🚪 Let In at the Gate', bg: 'rgba(16, 185, 129, 0.15)', color: '#10B981' };
+    case 'TICKET_CHECK_IN_UNDONE':
+      return { label: '↩️ Gate Entry Undone', bg: 'rgba(156, 163, 175, 0.15)', color: '#9CA3AF' };
     case 'PAYMENT_REFUND_FAILED':
     case 'PAYMENT_UNKNOWN_ORDER':
     case 'PAYMENT_AMOUNT_MISMATCH':
@@ -103,6 +111,11 @@ const formatDetails = (details: any) => {
   if (!details || typeof details !== 'object') return String(details || '—');
 
   const parts: string[] = [];
+  if (details.movie) parts.push(details.movie);
+  if (details.showDate) parts.push(`${formatShowDate(details.showDate, { withYear: true })}${details.showTime ? `, ${formatShowTime(details.showTime)}` : ''}`);
+  if (details.people) parts.push(`${details.people} ${details.people === 1 ? 'person' : 'people'}`);
+  if (details.onlineRefunds) parts.push(`${details.onlineRefunds} online refund(s)`);
+  if (details.cashRefunds) parts.push(`${details.cashRefunds} to repay in cash`);
   if (details.amount !== undefined) parts.push(`Amount: ₹${details.amount}`);
   if (details.seatLayoutIds && Array.isArray(details.seatLayoutIds)) {
     parts.push(`${details.seatLayoutIds.length} seat(s) held`);
@@ -138,6 +151,7 @@ export default function AdminTables({
   moviesList = [],
   activeTab = 'overview',
   isFormOpen = false,
+  failed = [],
   onToggleForm,
   onOpenForm,
   actioning, 
@@ -150,6 +164,8 @@ export default function AdminTables({
   moviesList?: any[],
   activeTab?: string,
   isFormOpen?: boolean,
+  /** Parts of the dashboard that couldn't be loaded. Empty must not read as "none". */
+  failed?: string[],
   onToggleForm?: () => void,
   onOpenForm?: () => void,
   actioning: string | null, 
@@ -160,6 +176,10 @@ export default function AdminTables({
   const [showRawLogs, setShowRawLogs] = useState(false);
   const [cancellingShowId, setCancellingShowId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const has = (part: string) => !failed.includes(part);
+  const notLoaded = 'Couldn’t load this just now. It keeps trying by itself.';
+  const hiddenMovies = moviesList.filter((m: any) => m.is_active === false).length;
+  const upcomingShows = shows.filter((s: any) => s.movie?.is_active !== false && !hasShowStarted(s.show_date, s.show_time)).length;
   const startEditingMovie = useAdminStore(state => state.startEditingMovie);
 
   const handleEditMovie = (movie: any) => {
@@ -241,11 +261,11 @@ export default function AdminTables({
   };
 
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '30px' }}>
+    <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: '30px' }}>
       
       {/* 📊 OVERVIEW TAB */}
       {activeTab === 'overview' && (
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '24px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: '24px' }}>
           {/* Active Seat Holds Card */}
           <div className="card" style={{ backgroundColor: 'var(--bg-card)', border: '1px solid var(--border-subtle)' }}>
             <h3 style={{ fontSize: '1.2rem', fontWeight: 700, marginBottom: '20px', fontFamily: 'var(--font-family-heading)' }}>
@@ -254,15 +274,15 @@ export default function AdminTables({
 
             {activeLocks.length === 0 ? (
               <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', margin: 0 }}>
-                No active temporary seat holds currently running. Seat inventory is clean.
+                {has('seat holds') ? 'Nobody is holding a seat right now.' : notLoaded}
               </p>
             ) : (
-              <div style={{ overflowX: 'auto' }}>
+              <div role="region" aria-label="Seat holds" tabIndex={0} style={{ overflowX: 'auto' }}>
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.9rem', textAlign: 'left' }}>
                   <thead>
                     <tr style={{ borderBottom: '1px solid var(--border-subtle)', color: 'var(--text-muted)' }}>
                       <th style={{ padding: '12px' }}>Movie</th>
-                      <th style={{ padding: '12px' }}>Screen</th>
+                      <th style={{ padding: '12px' }}>Show</th>
                       <th style={{ padding: '12px' }}>Seat</th>
                       <th style={{ padding: '12px' }}>Expires In</th>
                       <th style={{ padding: '12px', textAlign: 'right' }}>Actions</th>
@@ -272,7 +292,7 @@ export default function AdminTables({
                     {activeLocks.map((lock: any) => (
                       <tr key={`${lock.showId}:${lock.seatLayoutId}`} style={{ borderBottom: '1px solid rgba(255,255,255,0.02)' }}>
                         <td style={{ padding: '12px', fontWeight: 600 }}>{lock.movieTitle}</td>
-                        <td style={{ padding: '12px' }}>{lock.screenName}</td>
+                        <td style={{ padding: '12px', whiteSpace: 'nowrap' }}>{lock.showDate ? `${formatShowDate(lock.showDate)}, ${formatShowTime(lock.showTime)}` : '—'}</td>
                         <td style={{ padding: '12px', color: 'var(--accent-crimson)', fontWeight: 'bold' }}>{lock.seatLabel}</td>
                         <td style={{ padding: '12px' }}>
                           <LockCountdownCell 
@@ -283,6 +303,7 @@ export default function AdminTables({
                         <td style={{ padding: '12px', textAlign: 'right' }}>
                           <button
                             onClick={() => handleForceReleaseHold(lock.showId, lock.seatLayoutId, lock.seatLabel)}
+                            aria-label={`Release hold on seat ${lock.seatLabel}`}
                             disabled={actioning === lock.seatLayoutId}
                             className="btn btn-secondary"
                             style={{
@@ -304,16 +325,16 @@ export default function AdminTables({
           </div>
 
           {/* Quick System Telemetry Highlights */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '20px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(280px, 100%), 1fr))', gap: '20px' }}>
             <div className="card" style={{ backgroundColor: 'var(--bg-card)', border: '1px solid var(--border-subtle)', padding: '20px' }}>
               <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase', marginBottom: '8px' }}>
                 🎬 Movie Catalog
               </div>
               <div style={{ fontSize: '1.8rem', fontWeight: 800, color: 'var(--highlight-gold)' }}>
-                {moviesList.length} Listed Movies
+                {has('movies') ? `${moviesList.filter((m: any) => m.is_active !== false).length} on the site` : '—'}
               </div>
               <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginTop: '6px', margin: 0 }}>
-                Active in box office catalog
+                {hiddenMovies > 0 ? `${hiddenMovies} more hidden` : 'None hidden'}
               </p>
             </div>
 
@@ -322,10 +343,10 @@ export default function AdminTables({
                 ⏰ Scheduled Showtimes
               </div>
               <div style={{ fontSize: '1.8rem', fontWeight: 800, color: '#F59E0B' }}>
-                {shows.length} Active Shows
+                {has('showtimes') ? `${upcomingShows} still to come` : '—'}
               </div>
               <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginTop: '6px', margin: 0 }}>
-                Across screen infrastructure
+                Shows that have started aren&apos;t counted
               </p>
             </div>
 
@@ -334,10 +355,10 @@ export default function AdminTables({
                 👥 Ticket Counter Staff
               </div>
               <div style={{ fontSize: '1.8rem', fontWeight: 800, color: '#10B981' }}>
-                {membersList.length} Onboarded Staff
+                {has('staff') ? `${membersList.length} on the staff list` : '—'}
               </div>
               <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginTop: '6px', margin: 0 }}>
-                Box Office POS terminal operators
+                People who can sell and check tickets
               </p>
             </div>
           </div>
@@ -377,9 +398,9 @@ export default function AdminTables({
           </div>
 
           {shows.length === 0 ? (
-            <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>No showtimes currently scheduled.</p>
+            <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>{has('showtimes') ? 'No showtimes currently scheduled.' : notLoaded}</p>
           ) : (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '20px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(300px, 100%), 1fr))', gap: '20px' }}>
               {shows.map((show: any) => (
                 <div 
                   key={show.id}
@@ -392,7 +413,7 @@ export default function AdminTables({
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '8px' }}>
                     <div>
-                      <strong style={{ fontSize: '0.95rem', display: 'block', color: '#FFFFFF' }}>{show.movie?.title}</strong>
+                      <strong style={{ fontSize: '0.95rem', display: 'block', color: '#FFFFFF', overflowWrap: 'anywhere' }}>{show.movie?.title}</strong>
                       <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
                         {show.show_date ? `${show.show_date} • ` : ''}{show.screen?.name || 'Dhrub Talkies'} • {formatTimeLabel(show.show_time)}
                       </span>
@@ -471,9 +492,9 @@ export default function AdminTables({
           </div>
 
           {moviesList.length === 0 ? (
-            <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>No movies currently listed in the catalog.</p>
+            <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>{has('movies') ? 'No movies currently listed in the catalog.' : notLoaded}</p>
           ) : (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: '20px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(220px, 100%), 1fr))', gap: '20px' }}>
               {moviesList.map((movie: any) => (
                 <div 
                   key={movie.id}
@@ -510,7 +531,7 @@ export default function AdminTables({
                   </div>
                   <div style={{ padding: '14px', flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
                     <div>
-                      <strong style={{ fontSize: '1rem', color: '#FFFFFF', display: 'block', marginBottom: '4px' }}>{movie.title}</strong>
+                      <strong style={{ fontSize: '1rem', color: '#FFFFFF', display: 'block', marginBottom: '4px', overflowWrap: 'anywhere' }}>{movie.title}</strong>
                       <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', display: 'block' }}>
                         {movie.genre || 'Action'} • {movie.language || 'Hindi'} • {movie.duration_minutes}m • [{movie.certification || 'UA'}]
                       </span>
@@ -522,6 +543,7 @@ export default function AdminTables({
                       <button
                         type="button"
                         onClick={() => handleEditMovie(movie)}
+                        aria-label={`Edit ${movie.title}`}
                         style={{ flex: 1, padding: '6px 10px', fontSize: '0.78rem', fontWeight: 600, borderRadius: '6px', border: '1px solid rgba(255,255,255,0.15)', backgroundColor: 'transparent', color: '#FFFFFF', cursor: 'pointer' }}
                       >
                         Edit
@@ -576,9 +598,9 @@ export default function AdminTables({
           </div>
 
           {membersList.length === 0 ? (
-            <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>No ticket counter staff onboarded yet.</p>
+            <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>{has('staff') ? 'No ticket counter staff onboarded yet.' : notLoaded}</p>
           ) : (
-            <div style={{ overflowX: 'auto' }}>
+            <div role="region" aria-label="Counter staff" tabIndex={0} style={{ overflowX: 'auto' }}>
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.9rem', textAlign: 'left' }}>
                 <thead>
                   <tr style={{ borderBottom: '1px solid var(--border-subtle)', color: 'var(--text-muted)' }}>
@@ -616,6 +638,7 @@ export default function AdminTables({
                         <button
                           type="button"
                           onClick={() => handleRemoveMember(member)}
+                          aria-label={`Remove ${member.full_name || member.email || 'this person'}`}
                           disabled={busyId === member.id}
                           style={{ padding: '6px 12px', fontSize: '0.75rem', fontWeight: 600, borderRadius: '6px', border: '1px solid rgba(239,68,68,0.3)', backgroundColor: 'rgba(239,68,68,0.12)', color: '#EF4444', cursor: 'pointer' }}
                         >
@@ -661,7 +684,7 @@ export default function AdminTables({
             </button>
           </div>
 
-          <div style={{ overflowX: 'auto', maxHeight: '520px', overflowY: 'auto' }}>
+          <div role="region" aria-label="Activity log" tabIndex={0} style={{ overflowX: 'auto', maxHeight: '520px', overflowY: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem', textAlign: 'left' }}>
               <thead>
                 <tr style={{ borderBottom: '1px solid var(--border-subtle)', color: 'var(--text-muted)' }}>

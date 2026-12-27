@@ -33,7 +33,9 @@ describe('API origin guard', () => {
 // redirect drops the new one, the visitor is signed out everywhere.
 describe('a session refreshed on the way to a page they may not open', () => {
   const role = { value: 'user' };
+  const signedIn = { value: true };
   beforeEach(() => {
+    signedIn.value = true;
     vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://project.supabase.co');
     vi.stubEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY', 'anon');
     vi.doMock('@supabase/ssr', () => ({
@@ -41,7 +43,7 @@ describe('a session refreshed on the way to a page they may not open', () => {
         auth: {
           getUser: async () => {
             cookies.setAll([{ name: 'sb-project-auth-token', value: 'new-token', options: { path: '/' } }]);
-            return { data: { user: { id: 'u1' } } };
+            return { data: { user: signedIn.value ? { id: 'u1' } : null } };
           },
         },
         from: () => ({ select: () => ({ eq: () => ({ single: async () => ({ data: { role: role.value } }) }) }) }),
@@ -51,6 +53,14 @@ describe('a session refreshed on the way to a page they may not open', () => {
   afterEach(() => {
     vi.unstubAllEnvs();
     vi.doUnmock('@supabase/ssr');
+  });
+
+  it('brings people back to the page they asked for after signing in', async () => {
+    signedIn.value = false;
+    for (const [path, back] of [['/counter', '%2Fcounter'], ['/admin/dashboard?tab=staff', '%2Fadmin%2Fdashboard%3Ftab%3Dstaff']]) {
+      const res = await proxy(new NextRequest(`https://www.dhrubcineplex.in${path}`));
+      expect(res.headers.get('location')).toBe(`https://www.dhrubcineplex.in/login?redirect=${back}`);
+    }
   });
 
   it('keeps the new session on the redirect', async () => {

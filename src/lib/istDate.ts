@@ -37,3 +37,10 @@ export function checkInWindow(showDate: string, showTime: string, now = Date.now
   if (now > start + CHECK_IN_CLOSES_AFTER_MS) return 'closed';
   return 'open';
 }
+
+/** A real calendar day written YYYY-MM-DD: 2026-02-30 is not one, and Postgres would refuse it. */
+export const isIsoDate = (value: string) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const day = new Date(`${value}T00:00:00Z`);
+  return !isNaN(day.getTime()) && day.getUTCFullYear() > 0 && day.toISOString().startsWith(value);
+};

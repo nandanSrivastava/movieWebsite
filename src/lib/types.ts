@@ -93,6 +93,9 @@ export interface Booking {
   razorpay_refund_id?: string | null;
   /** What went back, in rupees. Empty on older refunds and full refunds made in the dashboard. */
   refunded_amount?: number | null;
+  /** When the counter gave a cancelled show's cash back. Empty: still owed. */
+  cash_repaid_at?: string | null;
+  cash_repaid_by?: string | null;
   ticket_email_sent_at?: string | null;
   superseded_at?: string | null;
   // Joins
@@ -147,6 +150,8 @@ export interface SalesSummary {
   paidBookings: number;
   ticketsSold: number;
   refundsPending: number;
+  /** Cash customers of cancelled shows who haven't been paid back yet */
+  cashOwed: number;
 }
 
 export interface AuditLog {
@@ -245,7 +250,12 @@ export interface DatabaseClient {
 
   // Gate verification
   getBookingByQrToken(token: string): Promise<Booking | null>;
-  searchPaidBookings(query: { phoneDigits: string } | { name: string }, limit: number): Promise<Booking[]>;
+  /** Paid tickets, and cash tickets for a cancelled show whose money is or was due back. */
+  searchCounterBookings(query: { phoneDigits: string } | { name: string }, limit: number): Promise<Booking[]>;
+  /** Cash still owed after cancelled shows, newest first. */
+  getCashOwed(limit: number): Promise<Booking[]>;
+  /** False when it was already given back, or this booking isn't owed cash. */
+  markCashRepaid(bookingId: string, staffId: string | null): Promise<boolean>;
   getPaidBookingsForShowDate(showDate: string, limit: number): Promise<Booking[]>;
   /** Admits `count` people, or everyone not yet in. Returns how many went in; 0 means nobody was left. */
   checkInBooking(bookingId: string, staffId: string | null, count?: number): Promise<number>;

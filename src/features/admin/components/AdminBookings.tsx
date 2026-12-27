@@ -4,8 +4,9 @@ import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { authHeaders } from '@/lib/authHeaders';
 import { istDateString } from '@/lib/istDate';
-import { formatINR, formatShowDate, formatShowTime, seatLabel } from '@/features/shared/utils/format';
-import { refundReasonText } from '@/features/shared/utils/refundReasons';
+import { formatINR, formatShowDate, formatShowTime, seatList } from '@/features/shared/utils/format';
+import { isCounterRefund, refundReasonText } from '@/features/shared/utils/refundReasons';
+import CashOwed from '@/features/admin/components/CashOwed';
 import type { BookingTotals } from '@/features/admin/utils/bookingTotals';
 
 const STATUS_LABEL: Record<string, string> = {
@@ -38,9 +39,12 @@ export default function AdminBookings() {
     { label: 'Tickets', value: String(totals.tickets) },
     { label: 'Refunded', value: formatINR(totals.refunded) },
     { label: 'Refunds on their way', value: formatINR(totals.refundsPending) },
+    { label: 'Cash to give back', value: formatINR(totals.cashOwed) },
   ] : [];
 
   return (
+    <>
+    <CashOwed />
     <div className="card" style={{ backgroundColor: 'var(--bg-card)', border: '1px solid var(--border-subtle)' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '22px', flexWrap: 'wrap', gap: '12px' }}>
         <div>
@@ -87,7 +91,7 @@ export default function AdminBookings() {
       )}
 
       {bookings.length > 0 && (
-        <div style={{ overflowX: 'auto' }}>
+        <div role="region" aria-label="Bookings" tabIndex={0} style={{ overflowX: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem', textAlign: 'left' }}>
             <thead>
               <tr style={{ borderBottom: '1px solid var(--border-subtle)', color: 'var(--text-muted)' }}>
@@ -113,12 +117,14 @@ export default function AdminBookings() {
                     <span style={{ display: 'block', color: 'var(--text-muted)' }}>{b.customer_phone || ''}</span>
                   </td>
                   <td style={{ padding: '10px' }}>
-                    {b.booking_seats?.map((s: any) => seatLabel(s.seat_layout?.row_label, s.seat_layout?.seat_number)).join(', ')}
+                    {seatList(b.booking_seats)}
                   </td>
                   <td style={{ padding: '10px' }}>{b.booking_channel === 'counter' ? 'Cash' : 'Online'}</td>
                   <td style={{ padding: '10px', fontWeight: 700 }}>{formatINR(b.total_amount)}</td>
                   <td style={{ padding: '10px' }} title={b.refund_reason ? refundReasonText(b.refund_reason) : undefined}>
-                    {STATUS_LABEL[b.payment_status] ?? b.payment_status}
+                    {isCounterRefund(b.refund_reason)
+                      ? b.cash_repaid_at ? 'Cash given back' : 'Cash to give back'
+                      : STATUS_LABEL[b.payment_status] ?? b.payment_status}
                     {b.checked_in_at && <span style={{ display: 'block', color: 'var(--text-muted)' }}>Used at the gate</span>}
                   </td>
                 </tr>
@@ -128,5 +134,6 @@ export default function AdminBookings() {
         </div>
       )}
     </div>
+    </>
   );
 }

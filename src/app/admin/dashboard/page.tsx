@@ -35,23 +35,31 @@ const fetchDashboardData = async () => {
     fetch('/api/admin/stats', { headers: authHdrs }),
     fetch('/api/admin/active-locks', { headers: authHdrs }),
     fetch('/api/admin/audit-logs', { headers: authHdrs }),
-    fetch('/api/shows'),
+    fetch('/api/shows?all=1', { headers: authHdrs }),
     fetch('/api/admin/movies', { headers: authHdrs }),
     fetch('/api/screens'),
     fetch('/api/admin/members', { headers: authHdrs })
   ]);
 
+  // A part that fails is named on screen: an empty list must not look like "none"
+  const failed: string[] = [];
+  const read = async (res: Response, part: string): Promise<any> => {
+    const body = res.ok ? await res.json().catch(() => null) : null;
+    if (!body) failed.push(part);
+    return body ?? {};
+  };
   const [statsData, locksData, logsData, showsData, moviesData, screensData, membersData] = await Promise.all([
-    statsRes.ok ? statsRes.json().catch(() => ({})) : ({} as { stats?: any }),
-    locksRes.json().catch(() => ({})),
-    logsRes.json().catch(() => ({})),
-    showsRes.json().catch(() => ({})),
-    moviesRes.ok ? moviesRes.json().catch(() => ({})) : { movies: [] },
-    screensRes.ok ? screensRes.json().catch(() => ({})) : { screens: [] },
-    membersRes.ok ? membersRes.json().catch(() => ({})) : { members: [] }
+    read(statsRes, 'sales figures'),
+    read(locksRes, 'seat holds'),
+    read(logsRes, 'activity log'),
+    read(showsRes, 'showtimes'),
+    read(moviesRes, 'movies'),
+    read(screensRes, 'screens'),
+    read(membersRes, 'staff'),
   ]);
 
   return {
+    failed,
     stats: statsData.stats || null,
     activeLocks: locksData.activeLocks || [],
     auditLogs: logsData.logs || [],
@@ -83,6 +91,8 @@ export default function AdminDashboardPage() {
     staleTime: 15_000,
   });
 
+  const failed = data?.failed ?? [];
+  const badge = (part: string, count: number) => (failed.includes(part) ? '?' : count);
   const activeLocks = data?.activeLocks || [];
   const auditLogs = data?.auditLogs || [];
   const shows = data?.shows || [];
@@ -181,9 +191,9 @@ export default function AdminDashboardPage() {
   const TABS = [
     { id: 'overview', label: '📊 Overview', badge: null },
     { id: 'bookings', label: '🎟️ Bookings', badge: null },
-    { id: 'showtimes', label: '⏰ Showtimes', badge: shows.length },
-    { id: 'movies', label: '🎬 Movie Catalog', badge: moviesList.length },
-    { id: 'staff', label: '👥 Counter Staff', badge: membersList.length },
+    { id: 'showtimes', label: '⏰ Showtimes', badge: badge('showtimes', shows.length) },
+    { id: 'movies', label: '🎬 Movie Catalog', badge: badge('movies', moviesList.length) },
+    { id: 'staff', label: '👥 Counter Staff', badge: badge('staff', membersList.length) },
     { id: 'audit', label: '📜 Security & Audit', badge: null },
   ];
 
@@ -196,9 +206,9 @@ export default function AdminDashboardPage() {
           
           {/* TITLE HEADER BAR */}
           <div style={{ marginBottom: '28px' }}>
-            <h2 style={{ fontSize: '2.1rem', fontWeight: 800, marginBottom: '6px', fontFamily: 'var(--font-family-heading)', color: '#FFFFFF' }}>
+            <h1 style={{ fontSize: '2.1rem', fontWeight: 800, marginBottom: '6px', fontFamily: 'var(--font-family-heading)', color: '#FFFFFF' }}>
               Admin Control Center
-            </h2>
+            </h1>
             <p style={{ color: 'var(--text-secondary)', fontSize: '0.95rem', margin: 0 }}>
               Theater management for show scheduling, movie listings, staff onboarding & telemetry.
             </p>
@@ -208,6 +218,12 @@ export default function AdminDashboardPage() {
           {dashboardFailed && !data && (
             <div className="notice notice-danger" role="alert" style={{ marginBottom: '20px' }}>
               <div>Couldn&apos;t reach the server, so the figures below aren&apos;t up to date. It keeps trying by itself.</div>
+            </div>
+          )}
+
+          {failed.length > 0 && (
+            <div className="notice notice-danger" role="alert" style={{ marginBottom: '20px' }}>
+              <div>Couldn&apos;t load: {failed.join(', ')}. Nothing has been lost, and it keeps trying by itself.</div>
             </div>
           )}
 
@@ -233,6 +249,7 @@ export default function AdminDashboardPage() {
                   key={tab.id}
                   type="button"
                   onClick={() => handleTabSwitch(tab.id as TabType)}
+                  aria-pressed={isActive}
                   style={{
                     padding: '10px 18px',
                     borderRadius: '8px',
@@ -287,6 +304,7 @@ export default function AdminDashboardPage() {
             moviesList={moviesList}
             activeTab={activeTab}
             isFormOpen={isFormOpen}
+            failed={failed}
             onToggleForm={handleToggleForm}
             onOpenForm={() => setIsFormOpen(true)}
             actioning={actioning} 

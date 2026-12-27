@@ -15,7 +15,7 @@ export default function AdminStats({ stats, activeLocksCount }: { stats: SalesSu
       )}
       <div style={{
         display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+        gridTemplateColumns: 'repeat(auto-fit, minmax(min(220px, 100%), 1fr))',
         gap: '20px',
         marginBottom: '40px'
       }}>
@@ -36,6 +36,9 @@ export default function AdminStats({ stats, activeLocksCount }: { stats: SalesSu
           <h3 style={{ fontSize: '2rem', fontWeight: 800, color: stats?.refundsPending ? '#EF4444' : '#10B981', marginTop: '8px' }}>{stats ? stats.refundsPending : '—'}</h3>
           {!!stats?.refundsPending && (
             <p style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', margin: '6px 0 0' }}>Retried automatically. If this stays high, check Razorpay and the audit log.</p>
+          )}
+          {!!stats?.cashOwed && (
+            <p style={{ fontSize: '0.78rem', color: '#F59E0B', fontWeight: 700, margin: '6px 0 0' }}>{stats.cashOwed} cash customer(s) still to repay. See Bookings.</p>
           )}
         </div>
       </div>

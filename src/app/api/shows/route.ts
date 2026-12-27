@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, after } from 'next/server';
 import { db } from '@/lib/db';
 import { getRequestUser } from '@/lib/requestAuth';
-import { istDateString, showStartsAt } from '@/lib/istDate';
+import { isIsoDate, istDateString, showStartsAt } from '@/lib/istDate';
 import { processRefund } from '@/lib/payments';
 import { deliverRefundEmail } from '@/lib/mailer';
 import { revalidateShowPages } from '@/lib/revalidate';
@@ -11,7 +11,7 @@ import { z } from 'zod';
 
 const MAX_SHOWS_PER_REQUEST = 120;
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Dates must look like 2026-11-05')
-  .refine(d => !isNaN(Date.parse(`${d}T00:00:00Z`)) && new Date(`${d}T00:00:00Z`).toISOString().startsWith(d), 'Invalid date');
+  .refine(isIsoDate, 'Invalid date');
 const clockTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d(:00)?$/, 'Times must look like 18:30');
 const ticketPrice = z.coerce.number().int('Prices must be whole rupees').min(1, 'Prices must be at least ₹1').max(5000, 'Prices above ₹5000 look like a typo');
 
@@ -43,11 +43,20 @@ async function isAdmin(req: NextRequest): Promise<boolean> {
   }
 }
 
-export async function GET() {
+/**
+ * Shows with how full they are. Hidden films are left out, because this list is
+ * public. An admin asks for ?all=1 to see theirs too, or they couldn't cancel them.
+ */
+export async function GET(req: NextRequest) {
   try {
+    const all = req.nextUrl.searchParams.get('all') === '1';
+    if (all && !(await isAdmin(req))) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
+    }
+
     // Shows from a week ago onward: keeps the list (and occupancy query) bounded
     const fromDate = istDateString(new Date(Date.now() - 7 * 24 * 60 * 60 * 1000));
-    const shows = await db.getShows(fromDate);
+    const shows = (await db.getShows(fromDate)).filter(show => all || show.movie?.is_active !== false);
     const occupancy = await db.getShowOccupancy(shows.map(show => show.id));
 
     const enrichedShows = shows.map((show) => {
@@ -61,7 +70,7 @@ export async function GET() {
     });
 
     const response = NextResponse.json({ shows: enrichedShows });
-    response.headers.set('Cache-Control', 'public, max-age=0, s-maxage=10, stale-while-revalidate=30');
+    response.headers.set('Cache-Control', all ? 'no-store' : 'public, max-age=0, s-maxage=10, stale-while-revalidate=30');
     return response;
   } catch (err) {
     console.error('Fetch shows API error:', err);
@@ -197,7 +206,9 @@ export async function DELETE(req: NextRequest) {
     }
 
     const user = await getRequestUser(req);
-    await db.logAudit(user?.id ?? null, 'SHOW_CANCELLED', { showId: id, ...result });
+    await db.logAudit(user?.id ?? null, 'SHOW_CANCELLED', {
+      showId: id, movie: show?.movie?.title, showDate: show?.show_date, showTime: show?.show_time, ...result,
+    });
     revalidateShowPages(show?.movie_id, id);
 
     if (result.onlineRefunds > 0 || result.cashRefunds > 0) {

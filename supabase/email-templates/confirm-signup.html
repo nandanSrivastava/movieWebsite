@@ -14,7 +14,7 @@
           <td align="center" style="padding:16px 28px 28px;">
             <h2 style="margin:0 0 8px;font-size:20px;">Confirm your account</h2>
             <p style="margin:0 0 20px;color:#cbd5e1;font-size:14px;line-height:1.6;">Press the button to finish creating your account. Your tickets will then be in one place.</p>
-            <a href="{{ .ConfirmationURL }}" style="display:inline-block;padding:12px 24px;background-color:#faa000;color:#111111;font-weight:bold;text-decoration:none;border-radius:8px;">Confirm my account</a>
+            <a href="{{ .SiteURL }}/auth/callback?token_hash={{ .TokenHash }}&amp;type=email&amp;next=/" style="display:inline-block;padding:12px 24px;background-color:#faa000;color:#111111;font-weight:bold;text-decoration:none;border-radius:8px;">Confirm my account</a>
             <p style="margin:20px 0 0;color:#9ca3af;font-size:12px;line-height:1.6;">Didn't create an account? You can ignore this email.</p>
           </td>
         </tr>

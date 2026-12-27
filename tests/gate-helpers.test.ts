@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest';
 import { checkInWindow, gateTiming, showStartsAt } from '../src/lib/istDate';
 import { ticketFromScan } from '../src/lib/ticketInput';
 import { findOverlap } from '../src/features/admin/utils/showOverlap';
+import { readFileSync } from 'node:fs';
+import { seatList } from '../src/features/shared/utils/format';
 import { summarizeBookings } from '../src/features/admin/utils/bookingTotals';
 import { isCounterRefund, refundReasonText } from '../src/features/shared/utils/refundReasons';
 import { formatINR, formatShowDay } from '../src/features/shared/utils/format';
@@ -71,6 +73,24 @@ describe('findOverlap', () => {
   });
 });
 
+describe('seatList', () => {
+  it('reads in hall order, with 10 after 9', () => {
+    const seat = (row_label: string, seat_number: number) => ({ seat_layout: { row_label, seat_number } });
+    expect(seatList([seat('B', 1), seat('A', 10), seat('A', 9)])).toBe('A-9, A-10, B-1');
+    expect(seatList(undefined)).toBe('');
+  });
+});
+
+describe('sign-in emails', () => {
+  it('carry a link that works on any device, not only the browser that asked', () => {
+    for (const [file, type] of [['confirm-signup', 'email'], ['reset-password', 'recovery']]) {
+      const html = readFileSync(`supabase/email-templates/${file}.html`, 'utf8');
+      expect(html).toContain(`{{ .SiteURL }}/auth/callback?token_hash={{ .TokenHash }}&amp;type=${type}`);
+      expect(html).not.toContain('ConfirmationURL');
+    }
+  });
+});
+
 describe('summarizeBookings', () => {
   it('adds money exactly and keeps cash, online and refunds apart', () => {
     const totals = summarizeBookings([
@@ -80,12 +100,15 @@ describe('summarizeBookings', () => {
       { payment_status: 'refunded', booking_channel: 'online', total_amount: 200, booking_seats: [{}] },
       { payment_status: 'refund_pending', booking_channel: 'online', total_amount: 300, booking_seats: [{}] },
       { payment_status: 'pending', booking_channel: 'online', total_amount: 999, booking_seats: [{}] },
+      // A cancelled show's cash is still in the till until the counter hands it over
+      { payment_status: 'refunded', refund_reason: 'show_cancelled_cash', booking_channel: 'counter', total_amount: 450, booking_seats: [{}] },
+      { payment_status: 'refunded', refund_reason: 'show_cancelled_cash', cash_repaid_at: '2026-12-27T10:00:00Z', booking_channel: 'counter', total_amount: 50, booking_seats: [{}] },
     ]);
-    expect(totals).toEqual({ online: 0.3, cash: 150, collected: 150.3, refunded: 200, refundsPending: 300, tickets: 4 });
+    expect(totals).toEqual({ online: 0.3, cash: 150, collected: 150.3, refunded: 250, refundsPending: 300, cashOwed: 450, tickets: 4 });
   });
 
   it('is all zero for an empty day', () => {
-    expect(summarizeBookings([])).toEqual({ online: 0, cash: 0, collected: 0, refunded: 0, refundsPending: 0, tickets: 0 });
+    expect(summarizeBookings([])).toEqual({ online: 0, cash: 0, collected: 0, refunded: 0, refundsPending: 0, cashOwed: 0, tickets: 0 });
   });
 });
 

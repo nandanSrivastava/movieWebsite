@@ -520,6 +520,8 @@ describe('cancelling a show', () => {
     expect(await cancel(show)).toEqual({ status: 'cancelled', online_refunds: 1, cash_refunds: 1 });
     expect(await val(`select payment_status from bookings where id = $1`, [online])).toBe('refund_pending');
     expect(await val(`select refund_reason from bookings where id = $1`, [cash])).toBe('show_cancelled_cash');
+    // Nobody has handed the money over yet, and nobody has claimed to
+    expect(await val(`select cash_repaid_at is null and cash_repaid_by is null from bookings where id = $1`, [cash])).toBe(true);
     expect(await val(`select status from seat_status where show_id = $1 and seat_layout_id = $2`, [show, seats[2]])).toBe('available');
   });
 

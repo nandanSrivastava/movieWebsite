@@ -76,6 +76,9 @@ export async function proxy(req: NextRequest) {
 
   // 2. Role-based Auth Route Guards (for /admin and /counter paths)
   if (path.startsWith('/admin') || path.startsWith('/counter')) {
+    // Signing in brings them back here
+    const signInAndReturn = `/login?redirect=${encodeURIComponent(path + req.nextUrl.search)}`;
+
     if (!isSupabaseConfigured()) {
       // A production build never trusts the browser-written mock cookie
       if (process.env.NODE_ENV === 'production') {
@@ -86,7 +89,7 @@ export async function proxy(req: NextRequest) {
       const mockSession = req.cookies.get('cinebook_mock_session');
 
       if (!mockSession) {
-        return NextResponse.redirect(new URL('/login', req.url));
+        return NextResponse.redirect(new URL(signInAndReturn, req.url));
       }
 
       try {
@@ -101,7 +104,7 @@ export async function proxy(req: NextRequest) {
           return NextResponse.redirect(new URL('/login?error=unauthorized', req.url));
         }
       } catch {
-        return NextResponse.redirect(new URL('/login', req.url));
+        return NextResponse.redirect(new URL(signInAndReturn, req.url));
       }
     } else {
       // ── LIVE MODE SECURITY GUARD ──────────────────────────────
@@ -117,7 +120,7 @@ export async function proxy(req: NextRequest) {
       const { data: { user } } = await supabase.auth.getUser();
 
       if (!user) {
-        return redirectTo('/login');
+        return redirectTo(signInAndReturn);
       }
 
       const { data: profile } = await supabase.from('profiles').select('role').eq('id', user.id).single();

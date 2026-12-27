@@ -15,10 +15,11 @@ import styles from './page.module.css';
 
 // Messages for the ?error= codes that /auth/callback and the proxy redirect with.
 const LOGIN_ERROR_MESSAGES: Record<string, string> = {
-  unauthorized: 'Access Denied: You do not have permission to view that section.',
+  unauthorized: 'That page is for cinema staff, and this account isn’t on the staff list.',
   link_expired: 'That email link is invalid or has expired. Please request a new one.',
   missing_code: 'That email link is invalid or has expired. Please request a new one.',
-  auth_callback_failed: "We couldn't sign you in from that link. Open it in the same browser you requested it from, or request a new one.",
+  auth_callback_failed: 'That email link has already been used or has expired. Sign in below, or press "Forgot password?" for a new one.',
+  unavailable: 'Staff sign-in isn’t available right now. Please try again later.',
 };
 
 const PASSWORD_MAX_LENGTH = 255;
@@ -100,6 +101,10 @@ function LoginContent() {
         }
       }
 
+      // They're about to leave this page, so the reason has to travel with them
+      const refusal = searchParams.get('error');
+      if (refusal === 'unauthorized') showToast(LOGIN_ERROR_MESSAGES.unauthorized, 'error');
+
       // Same-origin paths only — never follow '//evil.com', '/\evil.com' or absolute URLs.
       const redirectUrl = safeRedirectPath(searchParams.get('redirect'), window.location.origin, '');
       if (redirectUrl) {
@@ -117,7 +122,7 @@ function LoginContent() {
     };
     goOn();
     return () => { cancelled = true; };
-  }, [user, loading, router, searchParams]);
+  }, [user, loading, router, searchParams, showToast]);
 
   const switchMode = (signUpMode: boolean) => {
     setIsSignUp(signUpMode);
@@ -149,7 +154,7 @@ function LoginContent() {
         const { needsEmailConfirmation } = await signUp(email.trim(), password, fullName.trim(), toMobileDigits(phone));
         if (needsEmailConfirmation) {
           // No session yet — Supabase emailed a confirmation link (→ /auth/callback).
-          setNotice({ tone: 'success', text: 'Almost there! Check your email for a link to confirm your account.' });
+          setNotice({ tone: 'success', text: 'Almost there! Check your email for a link to confirm your account. Nothing there? You may already have an account: sign in, or press "Forgot password?".' });
           setIsSignUp(false);
           setPassword('');
         } else {
@@ -161,6 +166,11 @@ function LoginContent() {
       }
     } catch (err: any) {
       console.error(err);
+      if (isSignUp && (err?.code === 'user_already_exists' || err?.code === 'email_exists')) {
+        setIsSignUp(false);
+        setNotice({ tone: 'danger', text: 'That email already has an account. Sign in, or press "Forgot password?" to choose a new password.' });
+        return;
+      }
       const offline = err instanceof TypeError || err?.name === 'AuthRetryableFetchError';
       setNotice({ tone: 'danger', text: offline ? 'We couldn’t reach the server. Check your connection and try again.' : err.message || 'Authentication failed. Please verify credentials.' });
     } finally {

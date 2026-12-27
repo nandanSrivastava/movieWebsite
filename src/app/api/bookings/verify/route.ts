@@ -4,6 +4,8 @@ import { getStaffUser } from '@/lib/requestAuth';
 import { ticketView } from '@/lib/bookingAccess';
 import { ticketFromScan } from '@/lib/ticketInput';
 import { toLatinDigits } from '@/lib/contactRules';
+import { isCounterRefund } from '@/features/shared/utils/refundReasons';
+import { noEntryText } from '@/features/shared/utils/gateMessages';
 
 const SEARCH_LIMIT = 25;
 
@@ -28,11 +30,12 @@ export async function GET(req: NextRequest) {
       : await db.getBookingById(input);
 
     if (booking) {
+      // No entry on this one, but the counter has their money: staff need to see it
+      if (isCounterRefund(booking.refund_reason)) {
+        return noStore({ verified: false, booking: ticketView(booking) });
+      }
       if (booking.payment_status !== 'paid') {
-        return NextResponse.json({
-          verified: false,
-          error: `Ticket payment is pending or incomplete. Current Status: ${booking.payment_status}`
-        }, { status: 400 });
+        return NextResponse.json({ verified: false, error: noEntryText(booking.payment_status) }, { status: 400 });
       }
       return noStore({ verified: true, booking: ticketView(booking) });
     }
@@ -41,8 +44,8 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ verified: false, error: 'Ticket not found in the cinema registry.' }, { status: 404 });
     }
 
-    // 2. Search by phone or customer name. Returns every paid match so staff
-    //    can pick the right customer; nothing is admitted from a search.
+    // 2. Search by phone or customer name. Returns every paid match, and
+    //    everyone a cancelled show left owed cash, so staff can pick the right customer; nothing is admitted from a search.
     const phoneCandidate = toLatinDigits(input).replace(/[\s\-‐-―+().,/]/g, '');
     let matches;
 
@@ -52,12 +55,12 @@ export async function GET(req: NextRequest) {
       }
       // A full number may carry a 91 / 0 prefix; the last 10 digits are the subscriber number
       const phoneDigits = phoneCandidate.length > 10 ? phoneCandidate.slice(-10) : phoneCandidate;
-      matches = await db.searchPaidBookings({ phoneDigits }, SEARCH_LIMIT + 1);
+      matches = await db.searchCounterBookings({ phoneDigits }, SEARCH_LIMIT + 1);
     } else {
       if (input.length < 3) {
         return NextResponse.json({ error: 'Enter at least 3 letters of the customer name.' }, { status: 400 });
       }
-      matches = await db.searchPaidBookings({ name: input }, SEARCH_LIMIT + 1);
+      matches = await db.searchCounterBookings({ name: input }, SEARCH_LIMIT + 1);
     }
 
     if (matches.length === 0) {

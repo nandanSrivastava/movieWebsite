@@ -7,7 +7,8 @@ import Header from '@/features/shared/components/Header';
 import Footer from '@/features/shared/components/Footer';
 import Link from 'next/link';
 import { Ticket } from 'lucide-react';
-import { formatINR, formatShowDate, formatShowTime, hasShowStarted, seatLabel } from '@/features/shared/utils/format';
+import { formatINR, formatShowDate, formatShowTime, hasShowStarted, seatList } from '@/features/shared/utils/format';
+import LeaveWhenSignedOut from '@/features/auth/components/LeaveWhenSignedOut';
 import styles from './page.module.css';
 
 export const metadata = {
@@ -36,17 +37,17 @@ export default async function MyBookingsPage() {
   const bookings = (await db.getBookingsByUser(userId)).filter(b =>
     b.payment_status !== 'failed' && !(b.payment_status === 'pending' && b.superseded_at));
 
-  // Upcoming: shows that haven't started yet. Everything else is history.
+  // Upcoming: tickets for shows still to come. A cancelled show or refunded booking isn't one.
   const now = Date.now();
   const isUpcoming = (b: typeof bookings[number]) =>
-    !!b.show && !hasShowStarted(b.show.show_date, b.show.show_time, now);
+    !!b.show && !b.show.cancelled_at && ['paid', 'pending'].includes(b.payment_status) && !hasShowStarted(b.show.show_date, b.show.show_time, now);
   const upcoming = bookings.filter(isUpcoming)
     .sort((a, b) => `${a.show!.show_date}${a.show!.show_time}`.localeCompare(`${b.show!.show_date}${b.show!.show_time}`));
   const past = bookings.filter(b => !isUpcoming(b));
 
   const renderBooking = (booking: typeof bookings[number], isPast: boolean) => {
     const status = STATUS[booking.payment_status] ?? { label: booking.payment_status, tone: 'off' as const };
-    const seats = booking.booking_seats?.map(bs => seatLabel(bs.seat_layout?.row_label, bs.seat_layout?.seat_number)).join(', ');
+    const seats = seatList(booking.booking_seats);
     return (
       <li key={booking.id} className={`${styles.booking} ${isPast ? styles.past : ''}`}>
         <div className={styles.info}>
@@ -57,6 +58,7 @@ export default async function MyBookingsPage() {
           <p className={styles.meta}>
             {seats && <span>Seats {seats}</span>}
             <span>{formatINR(booking.total_amount)}</span>
+            {booking.show?.cancelled_at && <span>Show cancelled</span>}
             {booking.checked_in_at && <span>Used at the gate</span>}
           </p>
         </div>
@@ -79,6 +81,7 @@ export default async function MyBookingsPage() {
   return (
     <>
       <Header />
+      <LeaveWhenSignedOut to="/login?redirect=/account/bookings" />
       <main className="container" style={{ paddingTop: 24, paddingBottom: 32, maxWidth: 880 }}>
         <h1 className="display" style={{ fontSize: 'clamp(2.25rem, 7vw, 3rem)', marginBottom: 20 }}>My tickets</h1>
 
@@ -104,7 +107,7 @@ export default async function MyBookingsPage() {
             </section>
             {past.length > 0 && (
               <section aria-labelledby="past-heading" style={{ marginTop: 32 }}>
-                <h2 id="past-heading" className={styles.heading}>Past</h2>
+                <h2 id="past-heading" className={styles.heading}>Past and cancelled</h2>
                 <ul className={styles.list}>{past.map(b => renderBooking(b, true))}</ul>
               </section>
             )}

@@ -5,15 +5,20 @@ import { revalidateCatalogPages } from '@/lib/revalidate';
 import type { Movie } from '@/lib/types';
 import { z } from 'zod';
 
+// Postgres can't store a NUL character. Pasted text sometimes carries one.
+const text = (field: z.ZodString) => field.refine(v => !v.includes('\u0000'), 'Remove the hidden characters from the text and try again.');
+
+const DURATION_RULE = 'Enter the film’s length in minutes, from 1 to 600.';
+
 const movieSchema = z.object({
-  title: z.string({ error: 'Movie title is required' }).trim().min(1, 'Movie title is required').max(200),
-  synopsis: z.string().trim().max(5000).optional(),
-  genre: z.string().trim().max(100).optional(),
-  language: z.string().trim().max(60).optional(),
-  duration_minutes: z.coerce.number().int().min(1).max(600).optional(),
-  certification: z.string().trim().max(10).optional(),
-  poster_url: z.string().trim().max(2000).optional(),
-  trailer_url: z.string().trim().max(2000).optional(),
+  title: text(z.string({ error: 'Movie title is required' }).trim().min(1, 'Movie title is required').max(200, 'That title is too long. Use at most 200 characters.')),
+  synopsis: text(z.string().trim().max(5000, 'That synopsis is too long. Use at most 5,000 characters.')).optional(),
+  genre: text(z.string().trim().max(100, 'That genre is too long. Use at most 100 characters.')).optional(),
+  language: text(z.string().trim().max(60, 'That language is too long. Use at most 60 characters.')).optional(),
+  duration_minutes: z.coerce.number({ error: DURATION_RULE }).int(DURATION_RULE).min(1, DURATION_RULE).max(600, DURATION_RULE).optional(),
+  certification: text(z.string().trim().max(10, 'Certification is too long.')).optional(),
+  poster_url: z.string().trim().max(2000, 'That poster link is too long.').optional(),
+  trailer_url: z.string().trim().max(2000, 'That trailer link is too long.').optional(),
   is_featured: z.boolean().optional(),
 });
 

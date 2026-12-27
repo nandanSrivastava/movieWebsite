@@ -12,7 +12,9 @@ import { Html5Qrcode } from 'html5-qrcode';
 import { istDateString, checkInWindow, gateTiming } from '@/lib/istDate';
 import { ticketFromScan } from '@/lib/ticketInput';
 import { useServerOffset } from '@/features/shared/hooks/useServerClock';
-import { formatShowDate, formatShowTime } from '@/features/shared/utils/format';
+import { formatINR, formatShowDate, formatShowTime, seatList } from '@/features/shared/utils/format';
+import { isCounterRefund } from '@/features/shared/utils/refundReasons';
+import CashOwed, { useRepayCash } from '@/features/admin/components/CashOwed';
 import {
   Ticket,
   QrCode,
@@ -54,6 +56,12 @@ export default function CounterPOSPage() {
   const [admitting, setAdmitting] = useState(false);
   const [undoing, setUndoing] = useState(false);
   const [admittedId, setAdmittedId] = useState<string | null>(null);
+  // Signed out, or taken off the staff list, while this screen was open
+  const [accessLost, setAccessLost] = useState(false);
+  // Goes up with every new check, so a slow answer about the last customer can't
+  // replace the one now on screen
+  const checkRef = useRef(0);
+  const { repay, repayingId } = useRepayCash();
 
   // Camera QR Scanner State
   const [isCameraActive, setIsCameraActive] = useState(false);
@@ -79,6 +87,7 @@ export default function CounterPOSPage() {
     queryKey: ['counterRecentBookings'],
     queryFn: async () => {
       const res = await fetch('/api/counter/bookings');
+      if (res.status === 401 || res.status === 403) setAccessLost(true);
       if (!res.ok) throw new Error('Failed to load bookings');
       const data = await res.json();
       return { bookings: (data.bookings || []) as any[], hasMore: !!data.hasMore };
@@ -249,6 +258,8 @@ export default function CounterPOSPage() {
 
   const verifyTokenDirectly = async (tokenToVerify: string) => {
     if (!tokenToVerify.trim()) return;
+    const check = ++checkRef.current;
+    const outdated = () => check !== checkRef.current;
 
     setVerifying(true);
     setVerifiedTicket(null);
@@ -260,17 +271,23 @@ export default function CounterPOSPage() {
 
     try {
       const res = await fetch(`/api/bookings/verify?token=${encodeURIComponent(tokenToVerify.trim())}`);
+      if (outdated()) return;
+      if (res.status === 401 || res.status === 403) {
+        setAccessLost(true);
+        return;
+      }
       // Server trouble and rate limits say nothing about the ticket. Only a real
       // answer (not found, not paid) may turn a customer away.
-      if (res.status >= 500 || res.status === 429 || res.status === 401 || res.status === 403) {
+      if (res.status >= 500 || res.status === 429) {
         setCheckFailedFor(tokenToVerify);
         return;
       }
       const data = await res.json();
+      if (outdated()) return;
 
       if (!res.ok) {
-        setVerificationError(data.error || 'Failed to verify ticket stub.');
-        showToast(data.error || 'Ticket verification failed.', 'error');
+        // Said in the panel only: a toast would still be up over the next ticket
+        setVerificationError(data.error || 'This ticket couldn’t be checked.');
       } else if (data.matches) {
         // Phone / name search: one hit opens the ticket, several need staff to pick
         if (data.matches.length === 1 && !data.hasMore) {
@@ -284,14 +301,15 @@ export default function CounterPOSPage() {
       }
     } catch (err) {
       console.error(err);
-      setCheckFailedFor(tokenToVerify);
+      if (!outdated()) setCheckFailedFor(tokenToVerify);
     } finally {
-      setVerifying(false);
+      if (!outdated()) setVerifying(false);
     }
   };
 
   // No count means everyone on the ticket not yet in
   const admitTicket = async (bookingId: string, count?: number) => {
+    const check = checkRef.current;
     setAdmitting(true);
     try {
       const res = await fetch('/api/bookings/check-in', {
@@ -299,9 +317,13 @@ export default function CounterPOSPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ bookingId, ...(count ? { count } : {}) }),
       });
+      if (res.status === 401 || res.status === 403) {
+        setAccessLost(true);
+        return;
+      }
       const data = await res.json();
 
-      if (data.booking) setVerifiedTicket(data.booking);
+      if (data.booking && check === checkRef.current) setVerifiedTicket(data.booking);
       if (!res.ok) {
         showToast(data.error || 'Could not admit this ticket.', 'error');
       } else {
@@ -322,6 +344,7 @@ export default function CounterPOSPage() {
   };
 
   const undoEntry = async (bookingId: string) => {
+    const check = checkRef.current;
     setUndoing(true);
     try {
       const res = await fetch('/api/bookings/check-in', {
@@ -329,12 +352,16 @@ export default function CounterPOSPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ bookingId }),
       });
+      if (res.status === 401 || res.status === 403) {
+        setAccessLost(true);
+        return;
+      }
       const data = await res.json();
       if (!res.ok) {
         showToast(data.error || 'Could not undo this entry.', 'error');
         return;
       }
-      if (data.booking) setVerifiedTicket(data.booking);
+      if (data.booking && check === checkRef.current) setVerifiedTicket(data.booking);
       setAdmittedId(null);
       showToast('Entry undone. The ticket can be used again.', 'success');
       queryClient.invalidateQueries({ queryKey: ['counterRecentBookings'] });
@@ -347,7 +374,7 @@ export default function CounterPOSPage() {
   };
 
   const formatSeats = (booking: any) =>
-    booking.booking_seats?.map((bs: any) => `${bs.seat_layout?.row_label}-${bs.seat_layout?.seat_number}`).join(', ');
+    seatList(booking.booking_seats);
 
   const formatAdmittedAt = (iso: string) =>
     new Date(iso).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' });
@@ -416,6 +443,8 @@ export default function CounterPOSPage() {
   };
 
   const handleClearVerification = () => {
+    checkRef.current++;
+    setVerifying(false);
     setTokenInput('');
     setVerifiedTicket(null);
     setVerificationError(null);
@@ -429,8 +458,10 @@ export default function CounterPOSPage() {
   const todayIst = todayStr;
   const entryWindow = verifiedTicket?.show ? checkInWindow(verifiedTicket.show.show_date, verifiedTicket.show.show_time, serverNow()) : 'closed';
   const timing = verifiedTicket?.show ? gateTiming(verifiedTicket.show.show_date, verifiedTicket.show.show_time, serverNow()) : 'on_time';
-  const ticketState: 'admitted' | 'used' | 'wrong-day' | 'check-show' | 'ready' | null = !verifiedTicket
+  const ticketState: 'repay' | 'repaid' | 'admitted' | 'used' | 'wrong-day' | 'check-show' | 'ready' | null = !verifiedTicket
     ? null
+    : isCounterRefund(verifiedTicket.refund_reason)
+      ? verifiedTicket.cash_repaid_at ? 'repaid' : 'repay'
     : verifiedTicket.id === admittedId
       ? 'admitted'
       : verifiedTicket.checked_in_at
@@ -440,13 +471,39 @@ export default function CounterPOSPage() {
           : timing !== 'on_time'
             ? 'check-show'
             : 'ready';
-  const ticketTone = ticketState === 'used' || ticketState === 'wrong-day' ? '#EF4444' : ticketState === 'check-show' ? '#F59E0B' : '#10B981';
-  const ticketTint = ticketState === 'used' || ticketState === 'wrong-day' ? 'rgba(239,68,68,0.08)' : ticketState === 'check-show' ? 'rgba(245,158,11,0.08)' : 'rgba(16,185,129,0.08)';
+  const ticketTone = ticketState === 'used' || ticketState === 'wrong-day' || ticketState === 'repaid' ? '#EF4444' : ticketState === 'check-show' || ticketState === 'repay' ? '#F59E0B' : '#10B981';
+  const ticketTint = ticketState === 'used' || ticketState === 'wrong-day' || ticketState === 'repaid' ? 'rgba(239,68,68,0.08)' : ticketState === 'check-show' || ticketState === 'repay' ? 'rgba(245,158,11,0.08)' : 'rgba(16,185,129,0.08)';
   // Staff count heads: part of a family may arrive first, and the rest later on the same ticket
   const peopleOnTicket = verifiedTicket?.booking_seats?.length || 1;
   const peopleIn = verifiedTicket?.admitted_seats || 0;
   const peopleLeft = Math.max(1, peopleOnTicket - peopleIn);
   const admitLabel = `Admit ${peopleLeft} ${peopleLeft === 1 ? 'person' : 'people'}`;
+
+  if (accessLost) {
+    return (
+      <>
+        <Header />
+        <div style={{ display: 'flex', minHeight: '70vh', alignItems: 'center', justifyContent: 'center', backgroundColor: '#090D16', color: '#FFFFFF', padding: '16px' }}>
+          <div role="alert" style={{ textAlign: 'center', maxWidth: '380px' }}>
+            <h1 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: '8px', color: '#FFFFFF' }}>You don&apos;t have counter access right now</h1>
+            <p style={{ fontSize: '0.88rem', color: '#D1D5DB', marginBottom: '16px' }}>
+              You&apos;ve been signed out, or the owner has removed you from the staff list. This says nothing about the customer&apos;s ticket.
+            </p>
+            <div style={{ display: 'flex', gap: '10px', justifyContent: 'center', flexWrap: 'wrap' }}>
+              <button
+                onClick={() => { handleClearVerification(); setAccessLost(false); retrySessionCheck(); }}
+                style={{ minHeight: '44px', padding: '10px 16px', borderRadius: '8px', backgroundColor: '#F59E0B', color: '#000000', fontWeight: 700, border: 'none', cursor: 'pointer' }}
+              >
+                Try again
+              </button>
+              <Link href="/login?redirect=/counter" style={{ minHeight: '44px', padding: '10px 16px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.3)', color: '#FFFFFF', fontWeight: 700 }}>Sign in</Link>
+            </div>
+          </div>
+        </div>
+        <Footer />
+      </>
+    );
+  }
 
   if (sessionCheckFailed && !user) {
     return (
@@ -599,7 +656,7 @@ export default function CounterPOSPage() {
       `}} />
 
       <Header />
-      <main className="min-h-[calc(100vh-140px)] bg-slate-950 px-3 py-3 text-white sm:px-6 sm:py-6 pos-container">
+      <main className="min-h-[calc(100vh-140px)] bg-slate-950 px-3 py-3 text-white sm:px-6 sm:py-6 pos-container" style={{ overflowWrap: 'anywhere' }}>
         <div className="mx-auto max-w-6xl">
           
           {/* MOBILE-FIRST HEADER BAR */}
@@ -833,7 +890,7 @@ export default function CounterPOSPage() {
                   <div className="mx-auto mb-2 flex h-11 w-11 items-center justify-center rounded-full bg-amber-400/10 text-amber-400 border border-amber-400/20" style={{ width: '44px', height: '44px', borderRadius: '50%', backgroundColor: 'rgba(245,158,11,0.15)', color: '#F59E0B', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 10px' }}>
                     <QrCode className="h-6 w-6" style={{ width: '24px', height: '24px' }} />
                   </div>
-                  <h2 className="font-heading text-lg font-extrabold text-white" style={{ fontSize: '1.2rem', fontWeight: 800, margin: '0 0 2px 0' }}>
+                  <h2 className="font-heading text-lg font-extrabold text-white" style={{ fontSize: '1.2rem', fontWeight: 800, margin: '0 0 2px 0', color: '#FFFFFF' }}>
                     Gate Ticket Scanner
                   </h2>
                   <p className="text-xs text-slate-400 mt-0.5" style={{ color: '#9CA3AF', fontSize: '0.8rem', margin: 0 }}>
@@ -957,7 +1014,7 @@ export default function CounterPOSPage() {
                 {searchMatches && (
                   <div className="rounded-xl border border-amber-400/40 bg-amber-400/5 p-3 animate-in fade-in duration-200" style={{ padding: '12px', borderRadius: '12px', border: '1px solid rgba(245,158,11,0.4)', backgroundColor: 'rgba(245,158,11,0.05)', marginBottom: '16px' }}>
                     <div style={{ fontSize: '0.75rem', fontWeight: 800, color: '#F59E0B', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '8px' }}>
-                      {searchHasMore ? `More than ${searchMatches.length} tickets match. Showing the first ${searchMatches.length}; type more of the number or name to narrow it down:` : `${searchMatches.length} tickets match. Pick the customer at the gate:`}
+                      {searchHasMore ? `More than ${searchMatches.length} tickets match. Showing the first ${searchMatches.length}; type more of the number or name to narrow it down:` : `${searchMatches.length} bookings match. Pick the customer:`}
                     </div>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                       {searchMatches.map((m: any) => (
@@ -977,6 +1034,7 @@ export default function CounterPOSPage() {
                             </span>
                             <span style={{ color: '#EF4444' }}>💺 {formatSeats(m) || 'No seats'}</span>
                             {m.checked_in_at && <span style={{ color: '#EF4444', fontWeight: 700 }}>Already used</span>}
+                            {isCounterRefund(m.refund_reason) && <span style={{ color: '#F59E0B', fontWeight: 700 }}>{m.cash_repaid_at ? 'Show cancelled, money given back' : `Show cancelled, give back ${formatINR(m.total_amount)}`}</span>}
                           </div>
                         </button>
                       ))}
@@ -991,11 +1049,13 @@ export default function CounterPOSPage() {
                       <div className="flex items-center gap-2" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                         {ticketTone === '#10B981'
                           ? <CheckCircle2 className="h-5 w-5" style={{ color: ticketTone }} />
-                          : ticketState === 'check-show'
+                          : ticketState === 'check-show' || ticketState === 'repay'
                             ? <Clock className="h-5 w-5" style={{ color: ticketTone }} />
                             : <XCircle className="h-5 w-5" style={{ color: ticketTone }} />}
                         <div>
                           <span className="text-[10px] font-extrabold uppercase tracking-wider" style={{ fontSize: '0.65rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.5px', color: ticketTone }}>
+                            {ticketState === 'repay' && 'SHOW CANCELLED · NO ENTRY'}
+                            {ticketState === 'repaid' && 'SHOW CANCELLED · NO ENTRY'}
                             {ticketState === 'admitted' && `ENTRY APPROVED · ${formatAdmittedAt(verifiedTicket.checked_in_at)}`}
                             {ticketState === 'used' && `ENTRY DENIED · USED AT ${formatAdmittedAt(verifiedTicket.checked_in_at)}`}
                             {ticketState === 'wrong-day' && 'ENTRY DENIED'}
@@ -1003,6 +1063,8 @@ export default function CounterPOSPage() {
                             {ticketState === 'ready' && 'PAID · NOT YET USED'}
                           </span>
                           <h3 className="text-sm font-extrabold text-white" style={{ fontSize: '1rem', fontWeight: 800, margin: 0 }}>
+                            {ticketState === 'repay' && `GIVE BACK ${formatINR(verifiedTicket.total_amount)} IN CASH`}
+                            {ticketState === 'repaid' && 'MONEY ALREADY GIVEN BACK'}
                             {ticketState === 'admitted' && 'ADMITTED'}
                             {ticketState === 'used' && 'TICKET ALREADY USED'}
                             {ticketState === 'wrong-day' && (entryWindow === 'too_early' ? 'TOO EARLY FOR THIS SHOW' : 'SHOW HAS ENDED')}
@@ -1047,6 +1109,26 @@ export default function CounterPOSPage() {
                       </p>
                     )}
 
+                    {ticketState === 'repaid' && (
+                      <p style={{ fontSize: '0.85rem', color: '#FFFFFF', marginBottom: '10px' }}>
+                        {formatINR(verifiedTicket.total_amount)} was given back on {new Date(verifiedTicket.cash_repaid_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' })}. Don&apos;t pay it again.
+                      </p>
+                    )}
+
+                    {ticketState === 'repay' && (
+                      <button
+                        onClick={async () => {
+                          const check = checkRef.current;
+                          const updated = await repay(verifiedTicket);
+                          if (updated && check === checkRef.current) setVerifiedTicket(updated);
+                        }}
+                        disabled={repayingId !== null}
+                        style={{ width: '100%', minHeight: '44px', borderRadius: '8px', padding: '11px', fontSize: '0.9rem', fontWeight: 800, border: 'none', backgroundColor: ticketTone, color: '#000000', cursor: 'pointer', marginBottom: '8px' }}
+                      >
+                        {repayingId ? 'Saving…' : `I've given back ${formatINR(verifiedTicket.total_amount)}`}
+                      </button>
+                    )}
+
                     {ticketState === 'check-show' && (
                       <p style={{ fontSize: '0.8rem', color: '#FCD34D', marginBottom: '10px' }}>
                         This ticket is for {formatTimeLabel(verifiedTicket.show?.show_time)}. Check they&apos;re going into the right show before you let them in.
@@ -1082,7 +1164,7 @@ export default function CounterPOSPage() {
                       </div>
                     )}
 
-                    {(ticketState === 'admitted' || ticketState === 'used' || peopleIn > 0) && (
+                    {(ticketState === 'admitted' || ticketState === 'used' || (peopleIn > 0 && ticketState !== 'repay' && ticketState !== 'repaid')) && (
                       <button
                         onClick={() => undoEntry(verifiedTicket.id)}
                         disabled={undoing}
@@ -1159,6 +1241,9 @@ export default function CounterPOSPage() {
                     </button>
                   </div>
                 )}
+
+                {/* Below the scanner, so it never gets in the way of a queue */}
+                <div style={{ marginTop: '20px' }}><CashOwed /></div>
 
                 {/* QUICK RECENT BOOKINGS DIRECTORY FOR FAST GATE ENTRY */}
                 <div className="mt-6 border-t border-slate-800/80 pt-4" style={{ marginTop: '24px', paddingTop: '16px', borderTop: '1px solid rgba(255,255,255,0.08)' }}>

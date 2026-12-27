@@ -61,8 +61,8 @@ describe('dates', () => {
     }
     expect(getDatesInRange('2028-02-28', '2028-03-01')).toEqual(['2028-02-28', '2028-02-29', '2028-03-01']);
     expect(getDatesInRange('2026-12-31', '2027-01-01')).toEqual(['2026-12-31', '2027-01-01']);
-    expect(getDatesInRange('2026-11-05', '2026-11-01')).toEqual(['2026-11-05']);
-    expect(getDatesInRange('2026-01-01', '2027-01-01').length).toBe(62);
+    expect(getDatesInRange('2026-11-05', '2026-11-01')).toEqual([]);
+    expect(getDatesInRange('2026-01-01', '2027-01-01')).toEqual([]);
   });
   it('istDateString flips at 18:30 UTC', () => {
     expect(istDateString(new Date('2026-11-02T18:29:59Z'))).toBe('2026-11-02');

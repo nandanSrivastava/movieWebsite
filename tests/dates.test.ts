@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import { istDateString, showStartsAt, checkInWindow } from '../src/lib/istDate';
-import { getDatesInRange } from '../src/features/admin/utils/dateRange';
+import { dateRangeProblem, getDatesInRange } from '../src/features/admin/utils/dateRange';
 
 describe('admin date range', () => {
   beforeAll(() => { process.env.TZ = 'Asia/Kolkata'; });
@@ -14,8 +14,18 @@ describe('admin date range', () => {
     expect(getDatesInRange('2026-12-31', '2027-01-01')).toEqual(['2026-12-31', '2027-01-01']);
   });
 
-  it('caps a range at 62 days', () => {
-    expect(getDatesInRange('2026-01-01', '2026-12-31')).toHaveLength(62);
+  it('takes 62 days, and says so instead of quietly cutting a longer range short', () => {
+    expect(getDatesInRange('2026-01-01', '2026-03-03')).toHaveLength(62);
+    expect(dateRangeProblem('2026-01-01', '2026-03-03')).toBeNull();
+    expect(dateRangeProblem('2026-01-01', '2026-03-04')).toMatch(/63 days/);
+    expect(getDatesInRange('2026-01-01', '2026-03-04')).toEqual([]);
+  });
+
+  it('refuses an end before the start, or a missing date', () => {
+    expect(dateRangeProblem('2026-10-25', '2026-10-24')).toMatch(/before/);
+    expect(getDatesInRange('2026-10-25', '2026-10-24')).toEqual([]);
+    expect(dateRangeProblem('', '2026-10-24')).toMatch(/start/);
+    expect(dateRangeProblem('2026-10-24', '')).toMatch(/end/);
   });
 });
 

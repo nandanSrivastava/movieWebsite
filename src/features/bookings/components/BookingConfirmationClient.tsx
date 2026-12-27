@@ -10,7 +10,7 @@ import { toPng } from 'html-to-image';
 import DigitalTicketStub from '@/features/bookings/components/DigitalTicketStub';
 import GoldTicketPassExport from '@/features/bookings/components/GoldTicketPassExport';
 import StepIndicator from '@/features/bookings/components/StepIndicator';
-import { formatShowDate, formatShowTime, seatLabel, showStartsAt } from '@/features/shared/utils/format';
+import { formatShowDate, formatShowTime, seatList, showStartsAt } from '@/features/shared/utils/format';
 import { isCounterRefund, refundReasonText } from '@/features/shared/utils/refundReasons';
 import styles from './BookingConfirmationClient.module.css';
 
@@ -165,7 +165,7 @@ export default function BookingConfirmationClient({ initialBooking, accessKey }:
   const formatTimeLabel = (timeStr: string) => formatShowTime(timeStr);
   const formatDateLabel = (dateStr: string) => formatShowDate(dateStr, { withYear: true });
 
-  const seatLabels = booking?.booking_seats?.map((bs: any) => seatLabel(bs.seat_layout?.row_label, bs.seat_layout?.seat_number)).join(', ') || '';
+  const seatLabels = seatList(booking?.booking_seats);
   const movieHref = booking?.show?.movie_id ? `/movies/${booking.show.movie_id}` : '/movies';
 
   // ── 3. RENDER STATES ─────────────────────────────────────────
@@ -225,7 +225,9 @@ export default function BookingConfirmationClient({ initialBooking, accessKey }:
         </h1>
         <p className={styles.stateBody}>
           {refunding
-            ? `${refundReasonText(reason)}${moneyLine}`
+            ? atCounter && booking?.cash_repaid_at
+              ? 'This show has been cancelled, and the counter has given your money back.'
+              : `${refundReasonText(reason)}${moneyLine}`
             : 'This booking wasn’t paid for in time, so no ticket was issued. If your bank shows a deduction, it returns the money automatically.'}
         </p>
         <div className={styles.stateActions}>

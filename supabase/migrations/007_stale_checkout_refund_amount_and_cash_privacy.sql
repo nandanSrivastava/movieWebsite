@@ -13,10 +13,21 @@
 --   • A cash sale is recorded against the cashier's login, so cashiers, even
 --     after leaving, could read their customers' names, numbers and ticket
 --     codes with the public key.
+--   • After a cancelled show nobody could look up the people who paid in cash,
+--     and nothing recorded that their money had been handed back.
 -- ============================================================
 
 -- What Razorpay sent back, in rupees. Empty on refunds made before this.
 ALTER TABLE public.bookings ADD COLUMN IF NOT EXISTS refunded_amount NUMERIC(10,2);
+
+-- When the counter handed the cash back after a cancelled show, and who did.
+-- Empty means that customer is still owed their money.
+ALTER TABLE public.bookings
+  ADD COLUMN IF NOT EXISTS cash_repaid_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS cash_repaid_by UUID REFERENCES auth.users(id) ON DELETE SET NULL;
+
+CREATE INDEX IF NOT EXISTS idx_bookings_cash_owed ON public.bookings (created_at DESC)
+  WHERE refund_reason = 'show_cancelled_cash' AND cash_repaid_at IS NULL;
 
 -- create_pending_booking(): adds to 006
 --   • a retried key whose booking was given up, or is too old to outlast
@@ -153,5 +164,5 @@ DROP POLICY IF EXISTS "bookings: user reads own" ON public.bookings;
 CREATE POLICY "bookings: user reads own" ON public.bookings
   FOR SELECT USING (auth.uid() = booked_by AND booking_channel = 'online');
 
--- Tell the API about the new column straight away
+-- Tell the API about the new columns straight away
 NOTIFY pgrst, 'reload schema';

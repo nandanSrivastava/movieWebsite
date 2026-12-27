@@ -885,6 +885,7 @@ export class MockDatabase implements DatabaseClient {
       paidBookings: paid.length,
       ticketsSold: this.bookingSeats.filter(bs => paidIds.has(bs.booking_id)).length,
       refundsPending: Array.from(this.bookings.values()).filter(b => b.payment_status === 'refund_pending').length,
+      cashOwed: this.cashOwed().length,
     };
   }
 
@@ -947,9 +948,9 @@ export class MockDatabase implements DatabaseClient {
     return match ? this.getBookingById(match.id) : null;
   }
 
-  public async searchPaidBookings(query: { phoneDigits: string } | { name: string }, limit: number): Promise<Booking[]> {
+  public async searchCounterBookings(query: { phoneDigits: string } | { name: string }, limit: number): Promise<Booking[]> {
     const matches = Array.from(this.bookings.values())
-      .filter(b => b.payment_status === 'paid')
+      .filter(b => b.payment_status === 'paid' || b.refund_reason === 'show_cancelled_cash')
       .filter(b => 'phoneDigits' in query
         ? (b.customer_phone || '').replace(/\D/g, '').includes(query.phoneDigits)
         : foldName(b.customer_name || '').includes(foldName(query.name)))
@@ -962,6 +963,24 @@ export class MockDatabase implements DatabaseClient {
       if (full) list.push(full);
     }
     return list;
+  }
+
+  private cashOwed(): Booking[] {
+    return Array.from(this.bookings.values()).filter(b => b.refund_reason === 'show_cancelled_cash' && !b.cash_repaid_at);
+  }
+
+  public async getCashOwed(limit: number): Promise<Booking[]> {
+    const newest = this.cashOwed().sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, limit);
+    const full = await Promise.all(newest.map(b => this.getBookingById(b.id)));
+    return full.filter((b): b is Booking => b !== null);
+  }
+
+  public async markCashRepaid(bookingId: string, staffId: string | null): Promise<boolean> {
+    const booking = this.cashOwed().find(b => b.id === bookingId);
+    if (!booking) return false;
+    booking.cash_repaid_at = new Date().toISOString();
+    booking.cash_repaid_by = staffId;
+    return true;
   }
 
   public async getPaidBookingsForShowDate(showDate: string, limit: number): Promise<Booking[]> {

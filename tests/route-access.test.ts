@@ -14,8 +14,9 @@ const db = vi.hoisted(() => {
     'getBookingById', 'checkInBooking', 'undoCheckIn', 'logAudit', 'getAllMovies', 'getMovieById', 'createMovie', 'updateMovie',
     'getShowById', 'cancelShow', 'createShow', 'getShows', 'getShowOccupancy', 'getShowsForScreen', 'getProfile', 'getMembers',
     'updateProfileRole', 'onboardMember', 'getBookingsForShowDate', 'forceReleaseSeatHolds', 'releaseSeatHolds', 'createPendingBooking',
-    'findHolderTickets', 'searchPaidBookings', 'getBookingByQrToken', 'getPaidBookingsForShowDate', 'getRefundPendingBookings',
+    'findHolderTickets', 'searchCounterBookings', 'getBookingByQrToken', 'getPaidBookingsForShowDate', 'getRefundPendingBookings',
     'getUnsentRefundEmailBookings', 'lockSeats', 'getSeatHolds', 'getSalesSummary', 'getAuditLogs', 'getActiveLocks',
+    'getCashOwed', 'markCashRepaid',
   ];
   return { isMock: true, ...Object.fromEntries(names.map(name => [name, vi.fn()])) } as Record<string, any>;
 });
@@ -47,6 +48,7 @@ import * as unlockRoute from '../src/app/api/seats/unlock/route';
 import * as checkInRoute from '../src/app/api/bookings/check-in/route';
 import * as verifyRoute from '../src/app/api/bookings/verify/route';
 import * as counterRoute from '../src/app/api/counter/bookings/route';
+import * as cashOwedRoute from '../src/app/api/counter/cash-owed/route';
 import * as createOrderRoute from '../src/app/api/checkout/create-order/route';
 import * as statusRoute from '../src/app/api/bookings/status/route';
 import { showStartsAt } from '../src/lib/istDate';
@@ -245,21 +247,105 @@ describe('the gate', () => {
 
   it('finds a phone number however it was typed', async () => {
     db.getBookingById.mockResolvedValue(null);
-    db.searchPaidBookings.mockResolvedValue([paidTicket()]);
+    db.searchCounterBookings.mockResolvedValue([paidTicket()]);
     for (const typed of ['98765.43210', '98765–43210', '९८७६५ ४३२१०', '+91 (98765) 43210']) {
-      db.searchPaidBookings.mockClear();
+      db.searchCounterBookings.mockClear();
       await verifyRoute.GET(request('GET', `/api/bookings/verify?token=${encodeURIComponent(typed)}`));
-      expect(db.searchPaidBookings.mock.calls[0]?.[0], typed).toEqual({ phoneDigits: '9876543210' });
+      expect(db.searchCounterBookings.mock.calls[0]?.[0], typed).toEqual({ phoneDigits: '9876543210' });
     }
   });
 
   it('says when a search found more than it shows', async () => {
     db.getBookingById.mockResolvedValue(null);
-    db.searchPaidBookings.mockResolvedValue(Array.from({ length: 26 }, (_, i) => paidTicket({ id: String(i) })));
+    db.searchCounterBookings.mockResolvedValue(Array.from({ length: 26 }, (_, i) => paidTicket({ id: String(i) })));
     const body = await (await verifyRoute.GET(request('GET', '/api/bookings/verify?token=9876'))).json();
     expect(body.matches).toHaveLength(25);
     expect(body.hasMore).toBe(true);
     expect(body.matches[0].access_key).toBeUndefined();
+  });
+});
+
+describe('a film’s length', () => {
+  it('is refused in words when it is zero, too long or not a number', async () => {
+    auth.user = ADMIN;
+    for (const duration_minutes of [0, 601, 90.5, 'abc']) {
+      const res = await moviesRoute.POST(request('POST', '/api/admin/movies', { title: 'Film', duration_minutes }));
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toMatch(/minutes, from 1 to 600/);
+    }
+    expect(db.createMovie).not.toHaveBeenCalled();
+  });
+});
+
+describe('cash owed after a cancelled show', () => {
+  const owed = (overrides: Record<string, unknown> = {}) =>
+    paidTicket({ payment_status: 'refunded', refund_reason: 'show_cancelled_cash', booking_channel: 'counter', total_amount: 450, cash_repaid_at: null, ...overrides });
+  const repay = (body: unknown = { bookingId: BOOKING }) => cashOwedRoute.POST(request('POST', '/api/counter/cash-owed', body));
+
+  it('is for staff only', async () => {
+    for (const user of [null, CUSTOMER]) {
+      auth.user = user;
+      expect((await cashOwedRoute.GET(request('GET', '/api/counter/cash-owed'))).status).toBe(403);
+      expect((await repay()).status).toBe(403);
+    }
+    expect(db.getCashOwed).not.toHaveBeenCalled();
+    expect(db.markCashRepaid).not.toHaveBeenCalled();
+  });
+
+  it('a scan or a booking ID shows staff who to repay, but never as a valid ticket', async () => {
+    auth.user = STAFF;
+    db.getBookingById.mockResolvedValue(owed());
+    const res = await verifyRoute.GET(request('GET', `/api/bookings/verify?token=${BOOKING}`));
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.verified).toBe(false);
+    expect(body.booking).toMatchObject({ id: BOOKING, total_amount: 450, refund_reason: 'show_cancelled_cash' });
+    expect(body.booking.access_key).toBeUndefined();
+  });
+
+  it('still lets nobody in on one', async () => {
+    auth.user = STAFF;
+    db.getBookingById.mockResolvedValue(owed());
+    expect((await checkInRoute.POST(request('POST', '/api/bookings/check-in', { bookingId: BOOKING }))).status).toBe(400);
+    expect(db.checkInBooking).not.toHaveBeenCalled();
+  });
+
+  it('records the repayment once, with who made it', async () => {
+    auth.user = STAFF;
+    db.markCashRepaid.mockResolvedValue(true);
+    db.getBookingById.mockResolvedValue(owed({ cash_repaid_at: '2026-12-27T10:00:00Z', cash_repaid_by: STAFF.id }));
+    const res = await repay();
+    expect(res.status).toBe(200);
+    expect((await res.json()).booking.cash_repaid_by).toBeUndefined();
+    expect(db.markCashRepaid).toHaveBeenCalledWith(BOOKING, STAFF.id);
+    expect(db.logAudit).toHaveBeenCalledWith(STAFF.id, 'CASH_REPAID', expect.objectContaining({ bookingId: BOOKING, amount: 450 }));
+
+    db.logAudit.mockClear();
+    db.markCashRepaid.mockResolvedValue(false);
+    const again = await repay();
+    expect(again.status).toBe(409);
+    expect((await again.json()).error).toMatch(/already given back/);
+    expect(db.logAudit).not.toHaveBeenCalled();
+  });
+
+  it('refuses a booking that is owed nothing, an unknown one, and junk', async () => {
+    auth.user = STAFF;
+    db.markCashRepaid.mockResolvedValue(false);
+    db.getBookingById.mockResolvedValue(paidTicket());
+    expect((await repay()).status).toBe(409);
+    db.getBookingById.mockResolvedValue(null);
+    expect((await repay()).status).toBe(404);
+    expect((await repay({})).status).toBe(400);
+  });
+
+  it('explains other bookings in words, not database codes', async () => {
+    auth.user = STAFF;
+    for (const payment_status of ['pending', 'failed', 'refunded', 'refund_pending']) {
+      db.getBookingById.mockResolvedValue(paidTicket({ payment_status }));
+      const body = await (await verifyRoute.GET(request('GET', `/api/bookings/verify?token=${BOOKING}`))).json();
+      expect(body.error).not.toMatch(/Current Status|refund_pending/);
+      expect(body.error).toMatch(/ticket|entry/);
+    }
   });
 });
 
@@ -286,6 +372,44 @@ describe('reading a ticket', () => {
     db.getBookingById.mockResolvedValue(paidTicket());
     const body = await (await read('secret-key')).json();
     expect(body.hold_owner).toBeUndefined();
+  });
+});
+
+describe('the public list of shows', () => {
+  const list = (query = '') => showsRoute.GET(request('GET', `/api/shows${query}`));
+  beforeEach(() => {
+    db.getShows.mockResolvedValue([{ id: 's1', movie: { title: 'On now', is_active: true } }, { id: 's2', movie: { title: 'Not announced', is_active: false } }]);
+    db.getShowOccupancy.mockResolvedValue({});
+  });
+
+  it('leaves out films hidden from the site', async () => {
+    auth.user = null;
+    const res = await list();
+    expect(JSON.stringify(await res.json())).not.toContain('Not announced');
+    expect((await list('?all=1')).status).toBe(403);
+  });
+
+  it('shows them to an admin, and never through a shared cache', async () => {
+    auth.user = ADMIN;
+    const res = await list('?all=1');
+    expect((await res.json()).shows).toHaveLength(2);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+  });
+});
+
+describe('bad input from an admin gets an answer, not a server error', () => {
+  beforeEach(() => { auth.user = ADMIN; });
+
+  it('refuses days that don\'t exist', async () => {
+    for (const date of ['2026-13-45', '2026-02-30', '0000-00-00', '2027-02-29']) {
+      expect((await adminBookingsRoute.GET(request('GET', `/api/admin/bookings?date=${date}`))).status, date).toBe(400);
+    }
+    expect(db.getBookingsForShowDate).not.toHaveBeenCalled();
+  });
+
+  it('refuses a film title the database can\'t store', async () => {
+    expect((await moviesRoute.POST(request('POST', '/api/admin/movies', { title: 'a\u0000b' }))).status).toBe(400);
+    expect(db.createMovie).not.toHaveBeenCalled();
   });
 });
 
