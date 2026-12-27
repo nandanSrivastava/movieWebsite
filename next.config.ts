@@ -4,7 +4,7 @@ const securityHeaders = [
   // Prevent clickjacking / embedding the app in other sites' iframes.
   // (Razorpay's own checkout iframe is hosted by razorpay.com, unaffected.)
   { key: "X-Frame-Options", value: "DENY" },
-  { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+  { key: "Content-Security-Policy", value: "frame-ancestors 'none'; object-src 'none'; base-uri 'self'" },
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
   // camera=(self): the /counter gate scanner calls getUserMedia on our own

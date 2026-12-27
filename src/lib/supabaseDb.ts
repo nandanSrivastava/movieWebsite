@@ -20,6 +20,10 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 // Escapes LIKE wildcards so customer input is matched literally
 const escapeLike = (value: string) => value.replace(/[\\%_]/g, (c) => `\\${c}`);
 
+// Phones type ’ where a customer typed ', and double spaces slip in: neither may
+// hide a paid ticket at the gate
+const namePattern = (name: string) => `%${escapeLike(name).replace(/['’‘`´]/g, '_').replace(/\s+/g, '%')}%`;
+
 // ── SUPABASE CLIENT DB IMPLEMENTATION ──────────────────────────
 export class SupabaseDatabaseClient implements DatabaseClient {
   public isMock = false;
@@ -407,9 +411,11 @@ export class SupabaseDatabaseClient implements DatabaseClient {
       .eq('booking_channel', 'online')
       .in('hold_owner', ids)
       .order('created_at', { ascending: false })
-      .limit(limit);
+      // Well past `limit`: tickets already used are dropped below, and must not
+      // push out one bought early for a show that is still to come
+      .limit(200);
     if (error) throw error;
-    return (data as unknown as Booking[]).filter(ticketStillUsable);
+    return (data as unknown as Booking[]).filter(ticketStillUsable).slice(0, limit);
   }
 
   public async getBookingById(id: string): Promise<Booking | null> {
@@ -520,10 +526,10 @@ export class SupabaseDatabaseClient implements DatabaseClient {
     return data;
   }
 
-  public async completeRefund(bookingId: string, refundId: string | null): Promise<void> {
+  public async completeRefund(bookingId: string, refundId: string | null, amount: number): Promise<void> {
     const { error } = await this.supabase
       .from('bookings')
-      .update({ payment_status: 'refunded', razorpay_refund_id: refundId, refunded_at: new Date().toISOString() })
+      .update({ payment_status: 'refunded', razorpay_refund_id: refundId, refunded_amount: amount, refunded_at: new Date().toISOString() })
       .eq('id', bookingId)
       .eq('payment_status', 'refund_pending');
     if (error) throw error;
@@ -715,7 +721,7 @@ export class SupabaseDatabaseClient implements DatabaseClient {
 
     request = 'phoneDigits' in query
       ? request.like('customer_phone_digits', `%${escapeLike(query.phoneDigits)}%`)
-      : request.ilike('customer_name', `%${escapeLike(query.name)}%`);
+      : request.ilike('customer_name', namePattern(query.name));
 
     const { data, error } = await request.order('created_at', { ascending: false }).limit(limit);
     if (error) throw error;
@@ -778,6 +784,8 @@ export class SupabaseDatabaseClient implements DatabaseClient {
       .from('bookings')
       .select(BOOKING_FULL_SELECT)
       .eq('booked_by', userId)
+      // A cashier's cash sales are recorded against them, but they aren't their tickets
+      .eq('booking_channel', 'online')
       .order('created_at', { ascending: false });
 
     if (error) throw error;
@@ -853,12 +861,14 @@ export class SupabaseDatabaseClient implements DatabaseClient {
   }
 
   public async logAudit(userId: string | null, action: string, details: any, ip?: string): Promise<void> {
-    await this.supabase.from('audit_logs').insert({
+    const { error } = await this.supabase.from('audit_logs').insert({
       user_id: userId,
       action,
       details,
       ip_address: ip || null
     });
+    // Never worth failing a sale over, but a missing record must leave a trace
+    if (error) console.error(`Audit log entry ${action} was not saved:`, error.message);
   }
 
   public async getAuditLogs(limit: number): Promise<AuditLog[]> {

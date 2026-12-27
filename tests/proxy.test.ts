@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { NextRequest } from 'next/server';
 import { proxy } from '../src/proxy';
 
@@ -26,5 +26,38 @@ describe('API origin guard', () => {
 
   it('lets Razorpay reach the webhook, which checks its own signature', async () => {
     expect((await proxy(api('/api/checkout/webhook', 'https://api.razorpay.com'))).status).toBe(200);
+  });
+});
+
+// Supabase hands out a new refresh token each time and retires the old one. If a
+// redirect drops the new one, the visitor is signed out everywhere.
+describe('a session refreshed on the way to a page they may not open', () => {
+  const role = { value: 'user' };
+  beforeEach(() => {
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://project.supabase.co');
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY', 'anon');
+    vi.doMock('@supabase/ssr', () => ({
+      createServerClient: (_url: string, _key: string, { cookies }: any) => ({
+        auth: {
+          getUser: async () => {
+            cookies.setAll([{ name: 'sb-project-auth-token', value: 'new-token', options: { path: '/' } }]);
+            return { data: { user: { id: 'u1' } } };
+          },
+        },
+        from: () => ({ select: () => ({ eq: () => ({ single: async () => ({ data: { role: role.value } }) }) }) }),
+      }),
+    }));
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.doUnmock('@supabase/ssr');
+  });
+
+  it('keeps the new session on the redirect', async () => {
+    for (const path of ['/admin', '/counter']) {
+      const res = await proxy(new NextRequest(`https://www.dhrubcineplex.in${path}`, { headers: { cookie: 'sb-project-auth-token=old' } }));
+      expect(res.headers.get('location')).toContain('/login?error=unauthorized');
+      expect(res.cookies.get('sb-project-auth-token')?.value).toBe('new-token');
+    }
   });
 });

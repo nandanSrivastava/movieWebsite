@@ -9,13 +9,16 @@ const EMAIL_RE = /^[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{
 const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F]/;
 const INVISIBLE_CHARS_RE = /[\s​-‍⁠﻿]/g;
 
+/** Digits typed on a Hindi keyboard (०-९) as the ones a phone number is stored in. */
+export const toLatinDigits = (value: string) => value.replace(/[०-९]/g, d => String(d.charCodeAt(0) - 0x0966));
+
 /**
  * The 10-digit subscriber number from whatever was typed. Only a real prefix is
  * dropped (+91, 91, 0, 091). Any other length stays as typed so it fails
  * validation, instead of quietly becoming somebody else's number.
  */
 export function toMobileDigits(value: string | null | undefined): string {
-  const digits = (value || '').replace(/\D/g, '');
+  const digits = toLatinDigits(value || '').replace(/\D/g, '');
   if (digits.length === 12 && digits.startsWith('91')) return digits.slice(2);
   if (digits.length === 11 && digits.startsWith('0')) return digits.slice(1);
   if (digits.length === 13 && digits.startsWith('091')) return digits.slice(3);

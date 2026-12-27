@@ -15,6 +15,7 @@ migrations it hasn't had yet, in order:
 | `migrations/004_abuse_and_performance.sql` | Seat-hold caps that hold under parallel requests, one atomic checkout step (no booking hijack via a replayed key, no duplicate bookings per click), indexed phone lookup and gate search |
 | `migrations/005_profile_privacy.sql` | Counter staff can no longer read every customer's profile with the public key; users can't rewrite their profile email |
 | `migrations/006_payment_and_hold_fixes.sql` | A hard limit on how long seats stay held, seats carried over at sign-in, corrected details saved on retry, cancelling a sold show with refunds, dashboard refunds end the ticket, staff can't read bookings with the public key. **Run it before deploying the matching code** |
+| `migrations/007_stale_checkout_refund_amount_and_cash_privacy.sql` | Pressing Pay in a long-open tab starts a fresh booking instead of reviving one already given up; records how much each refund returned; cashiers can no longer read their cash customers' bookings with the public key |
 
 Every migration is safe to run twice. Never edit a migration that has already run in
 production; add a new numbered file instead.

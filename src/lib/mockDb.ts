@@ -15,6 +15,9 @@ const MAX_SEATS_PER_OWNER = 10;
 const MAX_SEATS_PER_IP = 24;
 
 // ── IN-MEMORY MOCK DATABASE IMPLEMENTATION ─────────────────────
+// Same leniency as the name search in supabaseDb.ts
+const foldName = (name: string) => name.toLowerCase().replace(/['’‘`´]/g, "'").replace(/\s+/g, ' ');
+
 export class MockDatabase implements DatabaseClient {
   public isMock = true;
 
@@ -616,7 +619,7 @@ export class MockDatabase implements DatabaseClient {
   }
 
   // ── BOOKING MANAGEMENT ─────────────────────────────────────
-  // Mirrors public.create_pending_booking() in supabase/migrations/006_payment_and_hold_fixes.sql
+  // Mirrors public.create_pending_booking() in supabase/migrations/007_stale_checkout_refund_amount_and_cash_privacy.sql
   public async createPendingBooking(params: Parameters<DatabaseClient['createPendingBooking']>[0]): Promise<PendingBookingResult> {
     const { showId, userId, holdOwner, channel, name, phone, email, idempotencyKey, holdSeconds } = params;
     const ids = Array.from(new Set(params.seatLayoutIds)).sort();
@@ -632,10 +635,15 @@ export class MockDatabase implements DatabaseClient {
     let existing = Array.from(this.bookings.values()).find(b => b.client_idempotency_key === idempotencyKey);
     if (existing && (existing.hold_owner !== holdOwner || this.seatKey(existing.id) !== ids.join(','))) return invalid;
     if (existing?.payment_status === 'paid') return { status: 'existing', booking: existing, holdExpiresAt: null };
+    // Given up, or about to be: let it go and start a fresh booking below
+    const stale = !!existing && (existing.payment_status === 'failed'
+      || (existing.payment_status === 'pending' && Date.now() - new Date(existing.created_at).getTime() >= 30 * 60 * 1000));
 
     const holdExpiresAt = await this.extendSeatHolds(showId, ids, holdOwner, holdSeconds);
     if (!holdExpiresAt) return { status: 'hold_expired', booking: null, holdExpiresAt: null };
-    if (existing) {
+    if (existing && stale) {
+      existing.client_idempotency_key = null;
+    } else if (existing) {
       if (existing.payment_status === 'pending') {
         Object.assign(existing, { customer_name: name, customer_phone: phone, customer_email: email, booking_channel: channel, superseded_at: null });
       }
@@ -783,11 +791,12 @@ export class MockDatabase implements DatabaseClient {
     return booking && booking.payment_status === 'refund_pending' ? booking : null;
   }
 
-  public async completeRefund(bookingId: string, refundId: string | null): Promise<void> {
+  public async completeRefund(bookingId: string, refundId: string | null, amount: number): Promise<void> {
     const booking = this.bookings.get(bookingId);
     if (booking && booking.payment_status === 'refund_pending') {
       booking.payment_status = 'refunded';
       booking.razorpay_refund_id = refundId;
+      booking.refunded_amount = amount;
     }
   }
 
@@ -943,7 +952,7 @@ export class MockDatabase implements DatabaseClient {
       .filter(b => b.payment_status === 'paid')
       .filter(b => 'phoneDigits' in query
         ? (b.customer_phone || '').replace(/\D/g, '').includes(query.phoneDigits)
-        : (b.customer_name || '').toLowerCase().includes(query.name.toLowerCase()))
+        : foldName(b.customer_name || '').includes(foldName(query.name)))
       .sort((a, b) => b.created_at.localeCompare(a.created_at))
       .slice(0, limit);
 
@@ -994,7 +1003,7 @@ export class MockDatabase implements DatabaseClient {
   public async getBookingsByUser(userId: string): Promise<Booking[]> {
     const list: Booking[] = [];
     for (const b of this.bookings.values()) {
-      if (b.booked_by === userId) {
+      if (b.booked_by === userId && b.booking_channel === 'online') {
         const full = await this.getBookingById(b.id);
         if (full) list.push(full);
       }

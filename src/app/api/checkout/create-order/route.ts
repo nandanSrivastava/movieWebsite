@@ -157,8 +157,12 @@ export async function POST(req: NextRequest) {
       customerPhone: booking.customer_phone,
       customerEmail: booking.customer_email,
       holdSecondsLeft,
-      // The payment window closes before the seat hold runs out
-      checkoutTimeoutSeconds: Math.max(MIN_CHECKOUT_WINDOW_SECONDS, Math.min(CHECKOUT_WINDOW_SECONDS, holdSecondsLeft - HOLD_SLACK_SECONDS)),
+      // The payment window closes before the seat hold runs out. Near the end of the
+      // hold there's no slack left to give, but it never outlasts the seats.
+      checkoutTimeoutSeconds: Math.min(
+        holdSecondsLeft,
+        Math.max(MIN_CHECKOUT_WINDOW_SECONDS, Math.min(CHECKOUT_WINDOW_SECONDS, holdSecondsLeft - HOLD_SLACK_SECONDS)),
+      ),
     });
   } catch (err) {
     console.error('Create order API error:', err);

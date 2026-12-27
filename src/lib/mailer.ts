@@ -76,19 +76,19 @@ const formatSeats = (booking: Booking) =>
 const showDateLabel = (booking: Booking) => (booking.show?.show_date ? formatShowDate(booking.show.show_date, { withYear: true }) : '—');
 const showTimeLabel = (booking: Booking) => (booking.show?.show_time ? formatShowTime(booking.show.show_time) : '—');
 
+/**
+ * Where to write to, or null if the customer left no address. Throws if their
+ * account couldn't be read: "no address" ends the retries, so it must be certain.
+ */
 async function resolveCustomerEmail(booking: Booking): Promise<string | null> {
   if (booking.customer_email && EMAIL_RE.test(booking.customer_email)) return booking.customer_email;
   // At the counter, the signed-in account is the cashier's, not the customer's
   if (booking.booking_channel === 'counter') return null;
   if (!booking.booked_by || !process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) return null;
-  try {
-    const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
-    const { data } = await supabase.auth.admin.getUserById(booking.booked_by);
-    return data?.user?.email && EMAIL_RE.test(data.user.email) ? data.user.email : null;
-  } catch (err) {
-    console.warn('Could not fetch user email from auth admin:', err);
-    return null;
-  }
+  const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
+  const { data, error } = await supabase.auth.admin.getUserById(booking.booked_by);
+  if (error && error.status !== 404) throw error;
+  return data?.user?.email && EMAIL_RE.test(data.user.email) ? data.user.email : null;
 }
 
 /**
@@ -182,14 +182,17 @@ export function queueTicketEmail(bookingId: string) {
  * from their bank.
  */
 export async function deliverRefundEmail(bookingId: string): Promise<'sent' | 'skipped' | 'failed' | 'not_due'> {
+  let claimed = false;
   try {
     if (!isEmailConfigured()) return 'skipped';
-    if (!(await db.claimRefundEmail(bookingId))) return 'not_due';
+    claimed = await db.claimRefundEmail(bookingId);
+    if (!claimed) return 'not_due';
 
     const booking = await db.getBookingById(bookingId);
     if (!booking) return 'failed';
 
     const customerEmail = await resolveCustomerEmail(booking);
+    // Nobody to tell: the claim stays, so the job doesn't come back to it
     if (!customerEmail) return 'skipped';
 
     const result = await sendEmail({
@@ -201,7 +204,7 @@ export async function deliverRefundEmail(bookingId: string): Promise<'sent' | 's
         showDate: showDateLabel(booking),
         showTime: showTimeLabel(booking),
         seats: formatSeats(booking),
-        amount: Number(booking.total_amount),
+        amount: Number(booking.refunded_amount ?? booking.total_amount),
         reason: booking.refund_reason ?? null,
       }),
     });
@@ -212,6 +215,7 @@ export async function deliverRefundEmail(bookingId: string): Promise<'sent' | 's
     return 'sent';
   } catch (err) {
     console.error('deliverRefundEmail error:', err);
+    if (claimed) await db.releaseRefundEmail(bookingId).catch(e => console.error('Could not requeue the refund email:', e));
     return 'failed';
   }
 }
@@ -260,7 +264,11 @@ export function sendExtraPaymentRefundEmail(booking: Booking, amount: number) {
 export async function sendTicketLookupEmails(bookings: Booking[]): Promise<number> {
   const byEmail = new Map<string, Booking[]>();
   for (const booking of bookings) {
-    const email = await resolveCustomerEmail(booking);
+    // One account that can't be read must not hide the other tickets
+    const email = await resolveCustomerEmail(booking).catch(err => {
+      console.error('Could not look up a ticket holder\'s email:', err);
+      return null;
+    });
     if (!email) continue;
     byEmail.set(email, [...(byEmail.get(email) || []), booking]);
   }

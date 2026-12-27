@@ -3,6 +3,7 @@ import { db } from '@/lib/db';
 import { getStaffUser } from '@/lib/requestAuth';
 import { ticketView } from '@/lib/bookingAccess';
 import { ticketFromScan } from '@/lib/ticketInput';
+import { toLatinDigits } from '@/lib/contactRules';
 
 const SEARCH_LIMIT = 25;
 
@@ -42,7 +43,7 @@ export async function GET(req: NextRequest) {
 
     // 2. Search by phone or customer name. Returns every paid match so staff
     //    can pick the right customer; nothing is admitted from a search.
-    const phoneCandidate = input.replace(/[\s\-+()]/g, '');
+    const phoneCandidate = toLatinDigits(input).replace(/[\s\-‐-―+().,/]/g, '');
     let matches;
 
     if (/^\d+$/.test(phoneCandidate)) {
@@ -60,7 +61,7 @@ export async function GET(req: NextRequest) {
     }
 
     if (matches.length === 0) {
-      return NextResponse.json({ verified: false, error: 'No paid tickets match that phone number or name.' }, { status: 404 });
+      return NextResponse.json({ verified: false, error: 'No paid tickets match that phone number or name. Refunded and unpaid bookings aren’t listed here.' }, { status: 404 });
     }
 
     return noStore({ matches: matches.slice(0, SEARCH_LIMIT).map(ticketView), hasMore: matches.length > SEARCH_LIMIT });

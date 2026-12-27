@@ -15,7 +15,9 @@ export function canViewBooking(booking: Booking, accessKey: string | null | unde
     const b = Buffer.from(booking.access_key);
     if (a.length === b.length && crypto.timingSafeEqual(a, b)) return true;
   }
-  if (user && booking.booked_by && user.id === booking.booked_by) return true;
+  // A cash sale's booked_by is the cashier. It must stop opening their customers'
+  // tickets the day they stop being staff.
+  if (user && booking.booked_by && user.id === booking.booked_by && booking.booking_channel !== 'counter') return true;
   if (user && (user.role === 'admin' || user.role === 'member')) return true;
   return false;
 }

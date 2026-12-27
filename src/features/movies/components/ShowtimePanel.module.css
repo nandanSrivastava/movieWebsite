@@ -12,6 +12,7 @@
   margin: 0 calc(var(--gutter) * -1);
   padding: 2px var(--gutter) 4px;
   scroll-snap-type: x proximity;
+  scroll-padding-inline: var(--gutter);
 }
 .dates::-webkit-scrollbar { display: none; }
 

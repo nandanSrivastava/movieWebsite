@@ -243,6 +243,16 @@ describe('the gate', () => {
     expect(body.booking.access_key).toBeUndefined();
   });
 
+  it('finds a phone number however it was typed', async () => {
+    db.getBookingById.mockResolvedValue(null);
+    db.searchPaidBookings.mockResolvedValue([paidTicket()]);
+    for (const typed of ['98765.43210', '98765–43210', '९८७६५ ४३२१०', '+91 (98765) 43210']) {
+      db.searchPaidBookings.mockClear();
+      await verifyRoute.GET(request('GET', `/api/bookings/verify?token=${encodeURIComponent(typed)}`));
+      expect(db.searchPaidBookings.mock.calls[0]?.[0], typed).toEqual({ phoneDigits: '9876543210' });
+    }
+  });
+
   it('says when a search found more than it shows', async () => {
     db.getBookingById.mockResolvedValue(null);
     db.searchPaidBookings.mockResolvedValue(Array.from({ length: 26 }, (_, i) => paidTicket({ id: String(i) })));

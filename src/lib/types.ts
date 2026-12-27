@@ -91,6 +91,8 @@ export interface Booking {
   paid_at?: string | null;
   refund_reason?: string | null;
   razorpay_refund_id?: string | null;
+  /** What went back, in rupees. Empty on older refunds and full refunds made in the dashboard. */
+  refunded_amount?: number | null;
   ticket_email_sent_at?: string | null;
   superseded_at?: string | null;
   // Joins
@@ -223,7 +225,8 @@ export interface DatabaseClient {
   expirePendingBooking(bookingId: string): Promise<boolean>;
   queueRefund(bookingId: string, paymentId: string, reason: string): Promise<boolean>;
   claimRefund(bookingId: string): Promise<Booking | null>;
-  completeRefund(bookingId: string, refundId: string | null): Promise<void>;
+  /** `amount` is what went back, in rupees */
+  completeRefund(bookingId: string, refundId: string | null, amount: number): Promise<void>;
   recordExternalRefund(bookingId: string, paymentId: string, refundId: string | null): Promise<'refunded' | 'ignored'>;
   getPendingOnlineBookings(olderThanSeconds: number, limit: number): Promise<Booking[]>;
   getRefundPendingBookings(limit: number): Promise<Booking[]>;

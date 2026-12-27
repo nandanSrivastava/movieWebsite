@@ -10,6 +10,10 @@ describe('toMobileDigits', () => {
     expect(toMobileDigits('98765-43210')).toBe('9876543210');
   });
 
+  it('reads digits typed on a Hindi keyboard', () => {
+    expect(toMobileDigits('९८७६५ ४३२१०')).toBe('9876543210');
+  });
+
   it('never turns a typo into somebody else\'s number', () => {
     // 11 digits with one too many: the old code kept the last 10, a different person
     expect(isValidMobile(toMobileDigits('98765432101'))).toBe(false);

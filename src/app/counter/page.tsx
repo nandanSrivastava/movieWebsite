@@ -149,7 +149,12 @@ export default function CounterPOSPage() {
         aspectRatio: 1.0,
       };
 
+      // The camera reads 10 frames a second and takes a moment to stop, so one
+      // ticket can be read more than once
+      let scanned = false;
       const qrSuccessCallback = (decodedText: string) => {
+        if (scanned) return;
+        scanned = true;
         if (typeof window !== 'undefined' && window.navigator && window.navigator.vibrate) {
           window.navigator.vibrate([100, 50, 100]);
         }
@@ -912,6 +917,7 @@ export default function CounterPOSPage() {
                       type="text"
                       placeholder="Enter customer phone, name, or booking ID..."
                       value={tokenInput}
+                      maxLength={300}
                       onChange={(e) => setTokenInput(e.target.value)}
                       disabled={verifying}
                       className="w-full flex-1 rounded-xl border border-slate-800 bg-slate-950/80 px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:border-amber-400 focus:outline-none"

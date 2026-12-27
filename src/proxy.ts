@@ -106,22 +106,29 @@ export async function proxy(req: NextRequest) {
     } else {
       // ── LIVE MODE SECURITY GUARD ──────────────────────────────
       const { supabase, response } = await sessionClient(req);
+      // Reading the user may have refreshed the session: the new one has to travel
+      // with the redirect, because the old one no longer works
+      const redirectTo = (target: string) => {
+        const redirect = NextResponse.redirect(new URL(target, req.url));
+        response().cookies.getAll().forEach(cookie => redirect.cookies.set(cookie));
+        return redirect;
+      };
 
       const { data: { user } } = await supabase.auth.getUser();
 
       if (!user) {
-        return NextResponse.redirect(new URL('/login', req.url));
+        return redirectTo('/login');
       }
 
       const { data: profile } = await supabase.from('profiles').select('role').eq('id', user.id).single();
       const role = profile?.role || 'user';
 
       if (path.startsWith('/admin') && role !== 'admin') {
-        return NextResponse.redirect(new URL('/login?error=unauthorized', req.url));
+        return redirectTo('/login?error=unauthorized');
       }
 
       if (path.startsWith('/counter') && !['admin', 'member'].includes(role)) {
-        return NextResponse.redirect(new URL('/login?error=unauthorized', req.url));
+        return redirectTo('/login?error=unauthorized');
       }
 
       return response();

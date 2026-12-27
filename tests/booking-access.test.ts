@@ -34,6 +34,14 @@ describe('canViewBooking', () => {
   });
 });
 
+describe('a cash sale', () => {
+  it('stops opening for the cashier who made it once they leave the staff', () => {
+    const sale = booking({ booking_channel: 'counter', booked_by: 'cashier' });
+    expect(canViewBooking(sale, null, { id: 'cashier', role: 'member' })).toBe(true);
+    expect(canViewBooking(sale, null, { id: 'cashier', role: 'user' })).toBe(false);
+  });
+});
+
 describe('what each audience receives', () => {
   it('no browser gets server bookkeeping, the key that opens a ticket, or an account id', () => {
     const view = ticketView(booking());

@@ -74,6 +74,14 @@ describe('settlePayment', () => {
     expect(db.queueRefund).toHaveBeenCalledWith('b1', 'pay_1', 'amount_mismatch');
   });
 
+  it('sends a wrong amount back even when the booking already has its ticket', async () => {
+    db.queueRefund.mockResolvedValue(false);
+    db.getBookingById.mockResolvedValue(booking({ payment_status: 'paid', razorpay_payment_id: 'pay_first' } as Partial<Booking>));
+    rz.payments.fetch.mockResolvedValue({ status: 'captured', amount: 100, amount_refunded: 0 });
+    await settlePayment(booking({ payment_status: 'paid' }), payment({ id: 'pay_odd', amount: 100 }), 'webhook');
+    expect(rz.payments.refund).toHaveBeenCalledWith('pay_odd', expect.objectContaining({ amount: 100 }));
+  });
+
   it('refunds when the seats went to someone else', async () => {
     db.finalizePayment.mockResolvedValue('conflict');
     expect(await settlePayment(booking(), payment(), 'webhook')).toBe('refund_queued');
@@ -140,6 +148,18 @@ describe('processRefund', () => {
     expect(await processRefund('b1')).toBe('refunded');
     expect(rz.payments.refund).toHaveBeenCalledWith('pay_1', expect.objectContaining({ amount: 20000 }));
     expect(mail.queueRefundEmail).toHaveBeenCalledWith('b1');
+  });
+
+  it('records what really went back, not the price of the booking', async () => {
+    db.claimRefund.mockResolvedValue(claimed);
+    rz.payments.fetch.mockResolvedValue({ status: 'captured', amount: 100, amount_refunded: 0 });
+    await processRefund('b1');
+    expect(db.completeRefund).toHaveBeenCalledWith('b1', 'rfnd_1', 1);
+  });
+
+  it('counts a database failure as "try later", so one bad row can\'t stop the whole run', async () => {
+    db.claimRefund.mockRejectedValue(new Error('db down'));
+    expect(await processRefund('b1')).toBe('retry_later');
   });
 
   it('never refunds again what Razorpay already refunded', async () => {

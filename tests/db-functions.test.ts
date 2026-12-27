@@ -90,7 +90,7 @@ describe('database migrations', () => {
   });
 
   it('can run every migration twice without errors', async () => {
-    for (const file of ['002_launch_hardening.sql', '004_abuse_and_performance.sql', '005_profile_privacy.sql', '006_payment_and_hold_fixes.sql']) {
+    for (const file of ['002_launch_hardening.sql', '004_abuse_and_performance.sql', '005_profile_privacy.sql', '006_payment_and_hold_fixes.sql', '007_stale_checkout_refund_amount_and_cash_privacy.sql']) {
       await expect(db.exec(read(`supabase/migrations/${file}`))).resolves.not.toThrow();
     }
   });
@@ -409,6 +409,31 @@ describe('create_pending_booking', () => {
     expect(Number(await val(`select count(*) from bookings where hold_owner = $1`, [owner(60)]))).toBe(1);
   });
 
+  // The reconcile job only asks Razorpay about pending bookings. Money paid on one
+  // already given up would never be found if its webhook were lost.
+  it('starts a fresh booking when the retried key belongs to one that was given up', async () => {
+    const s = await mkShow('2030-03-05');
+    expect(await lock(s, [seats[0]], owner(66))).toBe('ok');
+    const call = async () => (await db.query<{ r: any }>(
+      `select create_pending_booking($1, $2::uuid[], null, $3, 'online', 'Asha', '9876543210', null, 'key-stale', 720) as r`,
+      [s, [seats[0]], owner(66)]
+    )).rows[0].r;
+    const first = await call();
+    await db.query(`update bookings set payment_status = 'failed' where id = $1`, [first.booking.id]);
+    const second = await call();
+    expect(second.status).toBe('ok');
+    expect(second.booking.id).not.toBe(first.booking.id);
+    expect(second.booking.payment_status).toBe('pending');
+    // and the new one keeps the key, so a double click still gives one booking
+    expect((await call()).booking.id).toBe(second.booking.id);
+
+    // Too old to outlast another payment window
+    await db.query(`update bookings set created_at = now() - interval '31 minutes' where id = $1`, [second.booking.id]);
+    const third = await call();
+    expect(third.status).toBe('ok');
+    expect(third.booking.id).not.toBe(second.booking.id);
+  });
+
   it('refuses seats the caller does not hold', async () => {
     expect((await create(owner(62), [seats[0]], 'key-d')).status).toBe('hold_expired');
   });
@@ -603,6 +628,20 @@ describe('public anon key', () => {
     await db.query(`insert into profiles (id, email, role) values ($1, 'st2@x.in', 'member') on conflict (id) do update set role = 'member'`, [owner(141)]);
     const seen = await asRole('authenticated', () => db.query(`select access_key from bookings`), owner(141));
     expect(seen.rows).toEqual([]);
+  });
+
+  it('a cashier can\'t read their cash customers\' bookings either, but customers still read their own', async () => {
+    const show = await mkShow('2030-12-21');
+    await db.query(`insert into auth.users (id) values ($1) on conflict do nothing`, [owner(170)]);
+    await db.query(`insert into profiles (id, email, role) values ($1, 'left@x.in', 'user') on conflict (id) do nothing`, [owner(170)]);
+    const cash = await mkBooking(show, [seats[0]], owner(170));
+    const online = await mkBooking(show, [seats[1]], owner(170));
+    await db.query(`update bookings set booked_by = $1 where id in ($2, $3)`, [owner(170), cash, online]);
+    await db.query(`update bookings set booking_channel = 'counter' where id = $1`, [cash]);
+    const seen = await asRole('authenticated', () => db.query<{ id: string }>(`select id from bookings`), owner(170));
+    expect(seen.rows.map(r => r.id)).toEqual([online]);
+    const seatsSeen = await asRole('authenticated', () => db.query<{ booking_id: string }>(`select booking_id from booking_seats`), owner(170));
+    expect(seatsSeen.rows.map(r => r.booking_id)).toEqual([online]);
   });
 
   it('counter staff can no longer read other people\'s profiles; admins can', async () => {

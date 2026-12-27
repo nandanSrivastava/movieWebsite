@@ -57,6 +57,8 @@ export async function settlePayment(
       bookingId: booking.id, paymentId: payment.id, paid: payment.amount, expected: toPaise(booking.total_amount), source,
     });
     if (await db.queueRefund(booking.id, payment.id, 'amount_mismatch')) await processRefund(booking.id);
+    // The booking is already settled by another payment: this one goes back on its own
+    else await refundIfExtraPayment(booking.id, payment, source);
     return 'refund_queued';
   }
 
@@ -116,13 +118,19 @@ async function refundIfExtraPayment(bookingId: string, payment: VerifiedPayment,
  * own record of what was already refunded prevents double refunds.
  */
 export async function processRefund(bookingId: string): Promise<'refunded' | 'retry_later' | 'not_due'> {
-  const booking = await db.claimRefund(bookingId);
+  let booking: Booking | null;
+  try {
+    booking = await db.claimRefund(bookingId);
+  } catch (err) {
+    console.error(`Could not claim the refund for booking ${bookingId}:`, err);
+    return 'retry_later';
+  }
   if (!booking) return 'not_due';
 
   const paymentId = booking.razorpay_payment_id;
   if (!paymentId || paymentId.startsWith('pay_mock_') || !isRazorpayConfigured()) {
     if (db.isMock) {
-      await db.completeRefund(bookingId, null);
+      await db.completeRefund(bookingId, null, Number(booking.total_amount));
       queueRefundEmail(bookingId);
       return 'refunded';
     }
@@ -134,15 +142,17 @@ export async function processRefund(bookingId: string): Promise<'refunded' | 're
     const rz = getRazorpay();
     const payment: any = await rz.payments.fetch(paymentId);
     const due = Number(payment.amount) - Number(payment.amount_refunded || 0);
+    // All of it is back with the customer once this is done, in one refund or several
+    const total = Number(payment.amount) / 100;
 
     if (due <= 0 || payment.status === 'refunded') {
-      await db.completeRefund(bookingId, null);
+      await db.completeRefund(bookingId, null, total);
       queueRefundEmail(bookingId);
       return 'refunded';
     }
     if (payment.status !== 'captured') {
       // Authorized but never captured: Razorpay releases it back to the customer itself
-      await db.completeRefund(bookingId, null);
+      await db.completeRefund(bookingId, null, total);
       await db.logAudit(booking.booked_by, 'PAYMENT_RELEASED_UNCAPTURED', { bookingId, paymentId, status: payment.status });
       return 'refunded';
     }
@@ -151,7 +161,7 @@ export async function processRefund(bookingId: string): Promise<'refunded' | 're
       amount: due,
       notes: { bookingId, reason: booking.refund_reason || 'seats_unavailable' },
     });
-    await db.completeRefund(bookingId, refund.id);
+    await db.completeRefund(bookingId, refund.id, total);
     await db.logAudit(booking.booked_by, 'PAYMENT_REFUNDED', { bookingId, paymentId, refundId: refund.id, amount: due });
     queueRefundEmail(bookingId);
     return 'refunded';

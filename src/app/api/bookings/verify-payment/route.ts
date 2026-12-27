@@ -49,7 +49,14 @@ export async function POST(req: NextRequest) {
     }
 
     const rz = getRazorpay();
-    let payment: any = await rz.payments.fetch(paymentId);
+    let payment: any;
+    try {
+      payment = await rz.payments.fetch(paymentId);
+    } catch (err: any) {
+      // Razorpay answers 400 for an id it doesn't know
+      if (err?.statusCode === 400) return NextResponse.json({ status: 'pending' });
+      throw err;
+    }
     if (payment.order_id !== booking.razorpay_order_id) {
       return NextResponse.json({ status: 'pending', error: 'Payment does not belong to this booking' });
     }
